@@ -1,0 +1,24 @@
+# XcodeGen spec. On a Mac with Xcode:  brew install xcodegen && cd apps/ios && xcodegen && open Assistant.xcodeproj
+# Then in Xcode: Signing & Capabilities > Team = your Apple ID, change the bundle id to something of your own
+# (e.g. com.yourname.assistant), plug in your iPhone and press Run.
+name: Assistant
+options:
+  bundleIdPrefix: io.github.byoj
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  Assistant:
+    type: application
+    platform: iOS
+    sources:
+      - path: Assistant
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.byoj.assistant
+        PRODUCT_NAME: Jarvis
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: Assistant/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic

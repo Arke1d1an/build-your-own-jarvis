@@ -1,0 +1,5 @@
+#!/bin/sh
+# Control your assistant:  ./jarvisctl status | logs [service] | update | restart | stop | start | tailscale | url |
+#                          backup [folder] | uninstall [--purge] | detect | scan
+[ $# -eq 0 ] && set -- status
+exec python3 "$(cd "$(dirname "$0")" && pwd)/installer/jarvis_setup.py" "$@"

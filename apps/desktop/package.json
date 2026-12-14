@@ -1,0 +1,30 @@
+{
+  "name": "byoj-desktop",
+  "productName": "Jarvis",
+  "version": "1.0.0",
+  "description": "Desktop app for your own assistant (Build Your Own Jarvis)",
+  "main": "main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:linux": "electron-builder --linux AppImage"
+  },
+  "build": {
+    "appId": "io.github.byoj.desktop",
+    "productName": "Jarvis",
+    "files": ["main.js", "start.html", "icon.png"],
+    "directories": { "output": "dist" },
+    "win": { "target": "nsis", "icon": "icon.png" },
+    "mac": { "target": "dmg", "icon": "icon.png", "category": "public.app-category.productivity" },
+    "linux": { "target": "AppImage", "icon": "icon.png", "category": "Utility" },
+    "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": "always", "createStartMenuShortcut": true,
+              "shortcutName": "Jarvis", "runAfterFinish": true }
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  }
+}

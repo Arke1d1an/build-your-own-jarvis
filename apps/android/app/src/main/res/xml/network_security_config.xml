@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS only. Trusted: the normal public certificate authorities (your Tailscale *.ts.net address has a real
+     certificate) and, for a home-network address, your assistant's own certificate authority once you install it on
+     the phone (Settings > Security > Encryption & credentials > Install a certificate > CA certificate; download it
+     from https://<your-assistant>/hands/ca.pem). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

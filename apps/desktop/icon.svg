@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="65%">
+      <stop offset="0" stop-color="#1b3550"/>
+      <stop offset="0.6" stop-color="#0d1a2a"/>
+      <stop offset="1" stop-color="#060b12"/>
+    </radialGradient>
+    <linearGradient id="suit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3646"/>
+      <stop offset="1" stop-color="#121a24"/>
+    </linearGradient>
+    <linearGradient id="helm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5a6c80"/>
+      <stop offset="0.45" stop-color="#2b3747"/>
+      <stop offset="1" stop-color="#151d28"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd877"/>
+      <stop offset="1" stop-color="#c98a1c"/>
+    </linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#36c8ff" stop-opacity="0.6"/>
+      <stop offset="0.5" stop-color="#bff3ff"/>
+      <stop offset="1" stop-color="#36c8ff" stop-opacity="0.6"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="disc"><circle cx="256" cy="256" r="236"/></clipPath>
+  </defs>
+
+  <!-- badge -->
+  <circle cx="256" cy="256" r="248" fill="#0a121c"/>
+  <circle cx="256" cy="256" r="236" fill="url(#bg)"/>
+
+  <!-- HUD ring -->
+  <g fill="none" stroke="#3fd0ff" stroke-linecap="round" filter="url(#glow)">
+    <circle cx="256" cy="256" r="222" stroke-width="5" stroke-dasharray="190 26 60 26" opacity="0.9"/>
+    <circle cx="256" cy="256" r="204" stroke-width="2" stroke-dasharray="4 10" opacity="0.55"/>
+  </g>
+
+  <g clip-path="url(#disc)">
+    <!-- shoulders / suit jacket -->
+    <path d="M70 512 C76 410 130 352 210 336 L302 336 C382 352 436 410 442 512 Z" fill="url(#suit)"/>
+    <!-- shirt V -->
+    <path d="M214 336 L256 440 L298 336 Z" fill="#eef3f8"/>
+    <!-- lapels -->
+    <path d="M206 338 L256 446 L232 470 L172 372 Z" fill="#0d141d"/>
+    <path d="M306 338 L256 446 L280 470 L340 372 Z" fill="#0d141d"/>
+    <path d="M206 338 L256 446" stroke="#3a4a5e" stroke-width="3"/>
+    <path d="M306 338 L256 446" stroke="#3a4a5e" stroke-width="3"/>
+    <!-- tie -->
+    <path d="M244 342 L268 342 L262 362 L250 362 Z" fill="url(#gold)"/>
+    <path d="M250 362 L262 362 L272 424 L256 444 L240 424 Z" fill="url(#gold)"/>
+    <!-- pocket square -->
+    <path d="M352 404 L384 398 L380 412 L354 416 Z" fill="#3fd0ff" filter="url(#glow)"/>
+    <!-- neck -->
+    <path d="M226 300 L286 300 L292 338 L220 338 Z" fill="#1a2430"/>
+    <!-- helmet head -->
+    <path d="M256 120 C318 120 352 166 352 222 C352 266 334 300 306 316 L282 328 L230 328 L206 316 C178 300 160 266 160 222 C160 166 194 120 256 120 Z" fill="url(#helm)"/>
+    <!-- helmet crest line -->
+    <path d="M256 124 L256 186" stroke="#7d92a8" stroke-width="3" opacity="0.6"/>
+    <!-- cheek plates -->
+    <path d="M178 250 C190 286 214 306 238 314 L232 328 L206 316 C186 304 172 282 168 256 Z" fill="#1a2330" opacity="0.8"/>
+    <path d="M334 250 C322 286 298 306 274 314 L280 328 L306 316 C326 304 340 282 344 256 Z" fill="#1a2330" opacity="0.8"/>
+    <!-- visor -->
+    <path d="M178 212 C200 198 230 194 256 194 C282 194 312 198 334 212 L326 236 C304 228 282 226 256 226 C230 226 208 228 186 236 Z" fill="#05121c"/>
+    <path d="M190 214 C210 205 234 202 256 202 C278 202 302 205 322 214 L318 226 C298 220 278 218 256 218 C234 218 214 220 194 226 Z" fill="url(#visor)" filter="url(#glow)"/>
+    <!-- highlight -->
+    <path d="M214 148 C230 136 250 132 268 134" stroke="#c9d6e4" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.35"/>
+  </g>
+</svg>

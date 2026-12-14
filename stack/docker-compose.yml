@@ -1,0 +1,105 @@
+# Build Your Own Jarvis - the whole assistant as one Docker Compose stack. Runs the same on Linux, Windows and macOS
+# (Docker Engine or Docker Desktop). Settings come from .env next to this file, written by the installer.
+#   ./jarvisctl status | logs | update | restart | stop | start | tailscale | backup | uninstall
+name: ${COMPOSE_PROJECT_NAME:-jarvis}
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  core:                                   # the brain (Claude Code), bridge, encrypted journal, Hands hub
+    <<: *restart
+    build:
+      context: ..
+      dockerfile: core/Dockerfile
+    image: byoj-core:local
+    environment:
+      JARVIS_BRIDGE_TOKEN: ${JARVIS_BRIDGE_TOKEN:?run the installer first}
+      JARVIS_NAME: ${JARVIS_NAME:-Jarvis}
+      JARVIS_OWNER: ${JARVIS_OWNER:-}
+      JARVIS_VOICE: ${JARVIS_VOICE:-bm_george}
+      JARVIS_MODEL: ${JARVIS_MODEL:-claude-sonnet-5-5}
+      JARVIS_PUBLIC_URL: ${JARVIS_PUBLIC_URL:-}
+      JARVIS_LAN: ${JARVIS_LAN:-}
+      JARVIS_PVE: ${JARVIS_PVE:-}
+      JARVIS_OWUI_URL: http://openwebui:8080
+      TZ: ${TZ:-UTC}
+    volumes:
+      - core-data:/data
+      - caddy-data:/caddy-data:ro
+      - ./install.json:/etc/assistant/install.json:ro
+
+  openwebui:                              # the chat window (web, desktop app, phone apps all open this)
+    <<: *restart
+    image: ghcr.io/open-webui/open-webui:${OPENWEBUI_TAG:-main}
+    environment:
+      WEBUI_NAME: ${JARVIS_NAME:-Jarvis}
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?run the installer first}
+      JARVIS_NAME: ${JARVIS_NAME:-Jarvis}
+      JARVIS_BRIDGE_TOKEN: ${JARVIS_BRIDGE_TOKEN}
+      JARVIS_BRIDGE_URL: http://core:8765/chat
+      DEFAULT_MODELS: assistant_brain.assistant
+      ENABLE_OPENAI_API: "false"
+      ENABLE_OLLAMA_API: ${ENABLE_OLLAMA:-false}
+      OLLAMA_BASE_URL: ${OLLAMA_URL:-http://ollama:11434}
+      AUDIO_TTS_ENGINE: openai
+      AUDIO_TTS_OPENAI_API_BASE_URL: http://tts:8880/v1
+      AUDIO_TTS_OPENAI_API_KEY: not-needed
+      AUDIO_TTS_MODEL: kokoro
+      AUDIO_TTS_VOICE: ${JARVIS_VOICE:-bm_george}
+      ENABLE_COMMUNITY_SHARING: "false"
+      ENABLE_ADMIN_EXPORT: "true"
+      ANONYMIZED_TELEMETRY: "false"
+      SCARF_NO_ANALYTICS: "true"
+      DO_NOT_TRACK: "true"
+      TZ: ${TZ:-UTC}
+    volumes:
+      - openwebui-data:/app/backend/data
+
+  tts:                                    # the voice (Kokoro, runs locally; GPU version in docker-compose.gpu.yml)
+    <<: *restart
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:${KOKORO_TAG:-v0.2.4}
+
+  proxy:                                  # HTTPS + routes; the only service with ports on the host
+    <<: *restart
+    image: caddy:${CADDY_TAG:-2.8.4}
+    environment:
+      JARVIS_SITES: ${JARVIS_SITES:-https://localhost}
+      JARVIS_DEFAULT_SNI: ${JARVIS_DEFAULT_SNI:-localhost}
+    ports:
+      - "${HTTPS_PORT:-443}:443"
+      - "127.0.0.1:${LOCAL_HTTP_PORT:-3000}:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  ollama:                                 # optional local models (chat titles, offline questions)
+    <<: *restart
+    profiles: ["ollama"]
+    image: ollama/ollama:${OLLAMA_TAG:-latest}
+    volumes:
+      - ollama-data:/root/.ollama
+
+  tailscale:                              # private access from your phone/laptop anywhere, real HTTPS certificate
+    <<: *restart
+    profiles: ["tailscale"]
+    image: tailscale/tailscale:${TAILSCALE_TAG:-stable}
+    hostname: ${TS_HOSTNAME:-jarvis}
+    environment:
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_ACCEPT_DNS: "false"
+      TS_AUTH_ONCE: "true"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale:/config:ro
+
+volumes:
+  core-data:
+  openwebui-data:
+  caddy-data:
+  caddy-config:
+  ollama-data:
+  tailscale-state:

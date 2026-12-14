@@ -1,0 +1,49 @@
+# The assistant's front door. Two ways in:
+#  - HTTPS on this machine's own addresses ($JARVIS_SITES, e.g. https://192.168.1.50, https://localhost) with the
+#    proxy's own certificate authority: P-384 keys, TLS 1.3 only.
+#  - plain HTTP on :80, reachable only from inside the stack (the Tailscale container, which adds a real HTTPS
+#    certificate for your *.ts.net name) and from this computer at http://127.0.0.1:3000.
+{
+	key_type p384
+	# visits by IP address send no server name; answer them with this address's certificate
+	default_sni {$JARVIS_DEFAULT_SNI:localhost}
+	servers {
+		protocols h1 h2
+	}
+}
+
+(routes) {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+	# The HUD and setup panel: replaces Open WebUI's empty customization script
+	handle /static/loader.js {
+		rewrite * /hud/loader.js
+		reverse_proxy core:8765
+	}
+	handle /hud/* {
+		reverse_proxy core:8765
+	}
+	# Hands: your computers enrol (you approve) and connect here
+	handle /hands/* {
+		reverse_proxy core:8789
+	}
+	handle {
+		reverse_proxy openwebui:8080
+	}
+}
+
+{$JARVIS_SITES} {
+	tls internal {
+		protocols tls1.3
+		curves secp384r1
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	import routes
+}
+
+http://:80 {
+	import routes
+}
