@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Starts the core container: prepares /data, registers the assistant's tools with Claude Code, then runs the Hands
-hub and the bridge, restarting either one if it stops."""
+hub and the bridge, restarting either one if it stops. Also runs the nightly self-review at the chosen hour."""
 import json, os, signal, subprocess, sys, time
 
 APP = os.path.dirname(os.path.abspath(__file__))
@@ -59,8 +59,16 @@ if __name__ == "__main__":
     start("hands", [os.path.join(APP, "hands_hub.py"), "serve"])
     start("bridge", [os.path.join(APP, "bridge.py")])
     print("%s's core is running (Build Your Own Jarvis %s)" % (brain.config()["name"], brain.VERSION), flush=True)
+    import reflect
+    review = None
     while True:
         time.sleep(5)
+        try:
+            if (review is None or review.poll() is not None) and reflect.due():
+                review = subprocess.Popen([sys.executable, os.path.join(APP, "reflect.py"), "run"], cwd=APP)
+                print("nightly self-review started", flush=True)
+        except Exception as e:
+            print("self-review problem:", e, flush=True)
         for name, p in list(PROCS.items()):
             if p.poll() is not None:
                 print(f"{name} stopped (code {p.returncode}); restarting", flush=True)

@@ -80,6 +80,7 @@
   };
   const md = navigator.mediaDevices;
   const ogUM = md && md.getUserMedia ? md.getUserMedia.bind(md) : null;
+  let pageTracks = [];                                   // microphones Open WebUI itself opened (its own voice button / call)
   // Mic and camera choice: fill in the picked device unless the page asked for a specific one itself.
   const withPicks = c => {
     if (!c || typeof c !== 'object') return c;
@@ -98,6 +99,7 @@
     };
     md.getUserMedia = async c => {
       const s = await og(c);
+      try { s.getAudioTracks().forEach(t => pageTracks.push(t)); pageTracks = pageTracks.filter(t => t.readyState === 'live'); } catch (e) {}
       try { if (s.getAudioTracks().length) { ac = ac || new AC(); const src = ac.createMediaStreamSource(s);
         micAn = ac.createAnalyser(); micAn.fftSize = 1024; src.connect(micAn);
         s.getAudioTracks()[0].addEventListener('ended', () => { micAn = null; }); } } catch (e) {}
@@ -189,18 +191,32 @@
   #jarvis-hud .jh-sys .jh-act button{font-size:9.5px;letter-spacing:1px;padding:2px 7px;border:1px solid rgba(90,200,255,.45);border-radius:5px}
   #jarvis-hud .jh-sys details summary{cursor:pointer;font-size:9px;letter-spacing:1.5px;color:#7fdcff;margin-top:8px}
   #jarvis-hud .jh-sys .jh-foot{margin-top:8px;font-size:9.5px;color:#6fa9bd;display:flex;justify-content:space-between;gap:6px}
+  #jarvis-hud .jh-title{cursor:pointer}
+  #jarvis-hud .jh-title:hover{color:#fff;text-shadow:0 0 8px rgba(127,220,255,.8)}
+  #jarvis-hud .jh-ears{display:none}
+  #jarvis-hud.ears .jh-ears{display:block}
+  #jarvis-hud .jh-teach{font-size:10.5px;color:#dff7ff;margin-top:7px;line-height:1.45}
+  #jarvis-hud .jh-teach:empty{display:none}
+  #jarvis-hud .jh-teach i{color:#9fe8ff}
+  #jarvis-hud .jh-prof{font-size:9.5px;color:#8fc9dd;margin-top:6px}
   #jarvis-hud-tab{position:fixed;z-index:2147483000;right:0;top:120px;padding:8px 6px;writing-mode:vertical-rl;cursor:pointer;
     font:600 10px "Segoe UI",system-ui,sans-serif;letter-spacing:2px;color:#7fdcff;background:rgba(3,10,16,.9);border:1px solid rgba(90,200,255,.35);
     border-right:0;border-radius:8px 0 0 8px;display:none}`;
   const style = document.createElement('style'); style.textContent = css;
   const box = document.createElement('div'); box.id = 'jarvis-hud'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
-  box.innerHTML = '<div class="jh-bar"><span>JARVIS</span><b class="jh-chip" title="Systems connected to Jarvis">&#8212;</b><button class="jh-sysb" title="Systems connected">&#9638;</button><button class="jh-gear" title="Speaker, microphone and camera">&#9881;</button><button class="jh-min" title="Shrink / expand">&#8211;</button><button class="jh-x" title="Hide (bring back with the JARVIS tab on the right)">&#215;</button></div>' +
+  box.innerHTML = '<div class="jh-bar"><span><b class="jh-title" title="Open the network map (Ctrl+Alt+N)">JARVIS</b></span><b class="jh-chip" title="Systems connected to Jarvis">&#8212;</b><button class="jh-mapb" title="Network map and your guardian (Ctrl+Alt+N)">&#9673;</button><button class="jh-sysb" title="Systems connected">&#9638;</button><button class="jh-gear" title="Speaker, microphone and camera">&#9881;</button><button class="jh-min" title="Shrink / expand">&#8211;</button><button class="jh-x" title="Hide (bring back with the JARVIS tab on the right)">&#215;</button></div>' +
     '<canvas></canvas><div class="jh-txt"><div class="jh-state">ONLINE</div><div class="jh-label"></div></div>' +
     '<div class="jh-dev"><div class="jh-chk"><input type="checkbox" class="jh-facechk"> SHOW JARVIS\'S FACE</div>' +
     '<label>SPEAKER (JARVIS\'S VOICE)</label><select class="jh-sink"></select>' +
     '<label>MICROPHONE</label><select class="jh-mic"></select><label>CAMERA</label><select class="jh-cam"></select>' +
     '<div class="jh-row"><button class="jh-btn jh-tspk">TEST SPEAKER</button><button class="jh-btn jh-tcam">TEST CAMERA</button></div>' +
-    '<video class="jh-prev" muted playsinline></video><div class="jh-note"></div></div>' +
+    '<video class="jh-prev" muted playsinline></video><div class="jh-note"></div>' +
+    '<div class="jh-ears"><label>VOICE &amp; EYES (EARS)</label>' +
+    '<div class="jh-chk"><input type="checkbox" class="jh-wake"> LISTEN FOR \u201cJARVIS\u201d</div>' +
+    '<div class="jh-chk"><input type="checkbox" class="jh-onlyme"> ONLY ANSWER MY VOICE</div>' +
+    '<div class="jh-chk"><input type="checkbox" class="jh-eyes"> LOOK WHO\'S THERE WHEN I CALL</div>' +
+    '<div class="jh-row"><button class="jh-btn jh-tvoice">TEACH MY VOICE</button><button class="jh-btn jh-tface">TEACH MY FACE</button></div>' +
+    '<div class="jh-teach"></div><div class="jh-prof"></div></div></div>' +
     '<div class="jh-sys"></div>';
   const tab = document.createElement('div'); tab.id = 'jarvis-hud-tab'; tab.textContent = 'JARVIS';
   const cv = box.querySelector('canvas'), ctx = cv.getContext('2d');
@@ -281,13 +297,80 @@
   (() => {   // drag by the title bar (or anywhere when shrunk)
     let d = null;
     box.addEventListener('pointerdown', e => {
-      if (!e.target.closest('.jh-bar') || e.target.closest('button, .jh-chip')) return;
+      if (!e.target.closest('.jh-bar') || e.target.closest('button, .jh-chip, .jh-title')) return;
       d = [e.clientX - box.offsetLeft, e.clientY - box.offsetTop, 0]; box.setPointerCapture(e.pointerId);
     });
     box.addEventListener('pointermove', e => { if (!d) return; d[2]++; prefs.x = e.clientX - d[0]; prefs.y = e.clientY - d[1]; place(); });
     box.addEventListener('pointerup', () => { if (d) { if (d[2] < 3 && prefs.min) { prefs.min = false; applyPrefs(); } savePrefs(); } d = null; });
   })();
   addEventListener('resize', place);
+
+  // ------------------------------------------------------------------ network map + guardian: the ◉ button, the title, or Ctrl+Alt+N
+  function loadScript(src) {
+    return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src + '?v=' + Date.now(); s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  }
+  async function openMap() {
+    try { if (!window.JarvisNet) await loadScript('/hud/netmap.js'); window.JarvisNet.toggle(); }
+    catch (e) { elLabel.textContent = 'Network map unavailable'; }
+  }
+  window.__jarvisOpenHome = async () => { try { if (!window.JarvisNet) await loadScript('/hud/netmap.js'); window.JarvisNet.home(); } catch (e) {} };
+  box.querySelector('.jh-title').onclick = e => { e.stopPropagation(); openMap(); };
+  box.querySelector('.jh-mapb').onclick = e => { e.stopPropagation(); openMap(); };
+  addEventListener('keydown', e => { if (e.ctrlKey && e.altKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); openMap(); } });
+
+  // ------------------------------------------------------------------ Ears (optional): wake word, teach my voice / face (ears.js)
+  let statusTxt = '', statusUntil = 0;
+  window.__jarvisHudApi = {
+    prefs, savePrefs,
+    speaking: () => playing.size > 0,
+    owuiRecording: () => pageTracks.some(t => t.readyState === 'live'),
+    rawMic: c => ogUM ? ogUM(withPicks(c)).catch(e => (e && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) ? ogUM(c) : Promise.reject(e)) : Promise.reject(new Error('no microphone access')),
+    status: (txt, ms) => { statusTxt = txt; statusUntil = performance.now() + (ms || 3000); }
+  };
+  const earsReady = () => window.JarvisEars ? Promise.resolve() : loadScript('/hud/ears.js');
+  const teachEl = dev('.jh-teach'), profEl = dev('.jh-prof');
+  async function showProfile() {
+    try { await earsReady(); const p = await window.JarvisEars.profile();
+      profEl.textContent = p ? `Voice: ${p.voice_samples ? p.voice_samples + ' samples' + (p.voice_learned ? ' + ' + p.voice_learned + ' learned' : '') : 'not taught'} · ` +
+        `Face: ${p.face_samples ? p.face_samples + ' samples' : 'not taught'} · hearing on ${p.device}` : 'Ears is not answering.';
+    } catch (e) { profEl.textContent = 'Ears is not answering.'; }
+  }
+  const setWake = async on => {
+    try { await earsReady(); const ok = await window.JarvisEars.setWake(on); prefs.earsWake = ok; savePrefs(); dev('.jh-wake').checked = ok;
+      note(ok ? 'Listening for \u201cJarvis\u201d. Audio goes only to your own server, never stored.' : 'Wake word off.'); }
+    catch (e) { prefs.earsWake = false; savePrefs(); dev('.jh-wake').checked = false; note('Microphone not available: ' + (e.message || e.name)); }
+  };
+  dev('.jh-wake').checked = !!prefs.earsWake; dev('.jh-onlyme').checked = !!prefs.earsOnlyMe; dev('.jh-eyes').checked = !!prefs.earsEyes;
+  dev('.jh-wake').onchange = e => setWake(e.target.checked);
+  dev('.jh-onlyme').onchange = e => { prefs.earsOnlyMe = e.target.checked; savePrefs();
+    note(prefs.earsOnlyMe ? 'Jarvis will ignore \u201cJarvis, ...\u201d from other voices. Teach your voice first.' : 'Any voice can call Jarvis.'); };
+  dev('.jh-eyes').onchange = e => { prefs.earsEyes = e.target.checked; savePrefs();
+    note(prefs.earsEyes ? 'The camera turns on for about a second when you call, to see who it is. Teach your face first.' : 'Camera stays off.'); };
+  let teaching = false;
+  const teach = async (kind) => {
+    if (teaching) return; teaching = true;
+    const ui = (html, state) => { teachEl.innerHTML = html; if (state) window.__jarvisHudApi.status(state, 4000); };
+    const wasWake = !!prefs.earsWake;
+    try {
+      await earsReady(); if (wasWake) await window.JarvisEars.setWake(false);
+      const n = kind === 'voice' ? await window.JarvisEars.teachVoice(ui) : await window.JarvisEars.teachFace(ui, dev('.jh-prev'));
+      ui(`Done: ${n} new ${kind} sample${n === 1 ? '' : 's'}. Jarvis keeps learning your voice from now on when it is sure it is you.`);
+      setTimeout(() => { teachEl.innerHTML = ''; place(); }, 9000);
+    } catch (e) { ui('Could not finish: ' + (e.message || e.name)); }
+    finally { teaching = false; if (wasWake) await window.JarvisEars.setWake(true); showProfile(); place(); }
+  };
+  dev('.jh-tvoice').onclick = e => { e.stopPropagation(); teach('voice'); };
+  dev('.jh-tface').onclick = e => { e.stopPropagation(); teach('face'); };
+  box.querySelector('.jh-gear').addEventListener('click', () => { if (box.classList.contains('dev') && box.classList.contains('ears')) showProfile(); });
+  fetch('/hud/config', {headers: {Authorization: 'Bearer ' + (localStorage.getItem('token') || '')}, cache: 'no-store'})
+    .then(r => r.ok ? r.json() : {}).then(c => {
+      box.classList.toggle('ears', !!c.ears);
+      if (c.ears && prefs.earsWake) {                  // turn the wake word back on after a reload (needs the page to be allowed the mic)
+        const start = () => setWake(true).then(place);
+        if (navigator.permissions) navigator.permissions.query({name: 'microphone'}).then(p => { if (p.state === 'granted') start(); else addEventListener('pointerdown', start, {once: true}); }).catch(() => addEventListener('pointerdown', start, {once: true}));
+        else addEventListener('pointerdown', start, {once: true});
+      }
+    }).catch(() => {});
 
   // ------------------------------------------------------------------ systems connected (Jarvis Hands + network scan)
   const sysEl = box.querySelector('.jh-sys'), chip = box.querySelector('.jh-chip');
@@ -561,7 +644,7 @@
                   agent: 'DIRECTING AGENTS', error: 'PROBLEM', done: 'DONE'}[kind] || 'WORKING';
     const st = S.phase === 'offline' ? 'OFFLINE' : S.phase === 'signed-out' ? 'STANDBY' : speaking ? 'SPEAKING' : micLvl > 0.05 ? 'LISTENING' : name;
     if (elState.textContent !== st) elState.textContent = st;
-    const lb = S.label || (S.runs > 1 ? S.runs + ' conversations' : '');
+    const lb = (now < statusUntil ? statusTxt : '') || S.label || (S.runs > 1 ? S.runs + ' conversations' : '');
     if (elLabel.textContent !== lb) { elLabel.textContent = lb; elLabel.title = lb; }
   }
 

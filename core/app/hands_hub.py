@@ -18,7 +18,7 @@ import vault  # noqa: E402
 DATA = os.path.join(vault.DATA, "hands")
 os.makedirs(DATA, mode=0o700, exist_ok=True)
 DB = os.path.join(DATA, "machines.enc")
-CA = os.environ.get("JARVIS_CA_FILE", "/caddy-data/caddy/pki/authorities/local/root.crt")   # the proxy's own root
+CA = os.environ.get("JARVIS_CA_FILE", "/caddy-data/public/root.crt")   # the proxy's own root (public copy; see docker-compose.yml)
 LOG = os.path.join(DATA, "hub.log")
 AGENTS = os.path.join(HERE, "hands-agents")      # agent code served to new computers
 PUBLIC_URL = os.environ.get("JARVIS_PUBLIC_URL", "").rstrip("/")   # how computers reach this assistant
@@ -64,19 +64,24 @@ def online(name): return time.time() - st(name)["last"] < ONLINE_S
 
 
 # ------------------------------------------------------------------ systems list + network discovery
-# Every 2 minutes the hub looks at your network (ping sweep + a few TCP ports, the Proxmox VM list if configured,
-# reverse DNS) so the assistant and the "Systems connected" panel know which machines exist, which are on, and which
-# are not connected yet. Set by the installer: JARVIS_LAN (e.g. 192.168.1.0/24, or empty to turn scanning off) and
-# optionally JARVIS_PVE (root@<proxmox-ip>, reached with the assistant's own SSH key in /data/ssh).
+# Every 2 minutes the hub looks at your network so the assistant, the network map and the "Systems connected" panel know
+# which machines exist, which are on, and which are not connected yet. On Linux the lanscan helper (host network) adds
+# MAC addresses and your router's address; without it (Docker Desktop) the hub pings from here and devices are known by
+# IP address. Set by the installer: JARVIS_LAN (e.g. 192.168.1.0/24, or empty to turn scanning off), optionally
+# JARVIS_PVE (root@<proxmox-ip>) and JARVIS_ROUTER (admin@<router-ip>), reached with the assistant's own SSH key.
 import ipaddress, socket, subprocess
 from concurrent.futures import ThreadPoolExecutor
-KNOWN = os.path.join(DATA, "known.json")       # optional names: {"192.168.1.1": "router", "aa:bb:..": "name"}
 LAN = os.environ.get("JARVIS_LAN", "")
 PVE = os.environ.get("JARVIS_PVE", "")
+ROUTER = os.environ.get("JARVIS_ROUTER", "")
 PVE_KEY = os.path.join(vault.DATA, "ssh", "id_ed25519")
+NEIGH = os.path.join(vault.DATA, "lan", "neigh.json")
 SCAN_EVERY = 120
 PROBE_PORTS = (22, 445, 3389, 5900, 8006, 80, 443)   # computers that ignore ping still answer on one of these
-FOUND = {"at": 0, "devices": [], "error": ""}
+FOUND = {"at": 0, "devices": [], "error": "", "gateway": "", "lanscan": False}
+
+
+def _host(target): return target.split("@", 1)[-1].split(":")[0] if target else ""
 
 
 def _ping(ip):
@@ -92,30 +97,24 @@ def _ping(ip):
     return False
 
 
-def _neigh():
-    """{ip: (mac, alive)}. Right after the ping sweep, a computer that blocks ping (Windows firewall) still answered the
-    ARP question, so its entry is fresh (REACHABLE/DELAY/PROBE): that counts as on."""
-    out = {}
+def _lanscan():
+    """The helper's last sweep, if it is running and recent: ({ip: (mac, alive)}, gateway, {own ip})."""
     try:
-        for ln in subprocess.run(["ip", "-4", "neigh", "show"], capture_output=True, text=True, timeout=5).stdout.splitlines():
-            p = ln.split()
-            if "lladdr" in p and p[-1] not in ("FAILED", "INCOMPLETE"):
-                out[p[0]] = (p[p.index("lladdr") + 1].lower(), p[-1] in ("REACHABLE", "DELAY", "PROBE"))
-        for ln in subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=5).stdout.splitlines():
-            p = ln.split(); dev, ip = p[1], p[3].split("/")[0]
-            if dev.startswith(("docker", "br-", "veth")): continue
-            out[ip] = (open(f"/sys/class/net/{dev}/address").read().strip().lower(), True)     # this machine itself
+        j = json.load(open(NEIGH))
+        if time.time() - j.get("at", 0) < 300:
+            return {ip: tuple(v) for ip, v in j.get("neigh", {}).items()}, j.get("gateway", ""), set(j.get("self", {}))
     except Exception: pass
-    return out
+    return None
 
 
 def _pve_vms():
-    """{mac: {"vmid", "name", "status"}} from Proxmox, through Jarvis's own lab key."""
+    """{mac: {"vmid", "name", "status"}} from Proxmox, through the assistant's own SSH key."""
     if not PVE or not os.path.exists(PVE_KEY): return {}
     cmd = ("for f in /etc/pve/qemu-server/*.conf; do v=$(basename $f .conf); "
            "echo \"$v|$(grep -m1 '^name:' $f | cut -d' ' -f2)|$(qm status $v | cut -d' ' -f2)|$(grep -oiE '^net[0-9]+: [a-z0-9]+=[0-9a-f:]{17}' $f | grep -oiE '[0-9a-f:]{17}' | tr '\\n' ' ')\"; done")
     try:
-        r = subprocess.run(["ssh", "-i", PVE_KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", PVE, cmd],
+        r = subprocess.run(["ssh", "-i", PVE_KEY, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
+                            "-o", "UserKnownHostsFile=" + os.path.join(vault.DATA, "ssh", "known_hosts"), PVE, cmd],
                            capture_output=True, text=True, timeout=25)
     except Exception: return {}
     vms = {}
@@ -126,41 +125,78 @@ def _pve_vms():
     return vms
 
 
+def _known():
+    try:
+        import devices
+        return devices.known()
+    except Exception: return {}
+
+
 def scan():
     if not LAN:
         FOUND.update(at=time.time(), devices=[], error="network scanning is off (no JARVIS_LAN)"); return
     try:
-        known = json.load(open(KNOWN)) if os.path.exists(KNOWN) else {}
-        ips = [str(h) for h in ipaddress.ip_network(LAN).hosts()]
-        with ThreadPoolExecutor(64) as ex: up = {ip for ip, ok in zip(ips, ex.map(_ping, ips)) if ok}
-        neigh, vms = _neigh(), _pve_vms()
+        known = _known()
+        net = ipaddress.ip_network(LAN, strict=False)
+        ls = _lanscan()
+        if ls:
+            neigh, gateway, me = ls
+            up = {ip for ip, (m, alive) in neigh.items() if alive}
+        else:
+            ips = [str(h) for h in net.hosts()][:1024]
+            with ThreadPoolExecutor(64) as ex: up = {ip for ip, ok in zip(ips, ex.map(_ping, ips)) if ok}
+            neigh, gateway, me = {}, "", set()
+            if os.environ.get("JARVIS_HOST_IP"): me = {os.environ["JARVIS_HOST_IP"]}
+        gateway = gateway or _host(ROUTER) or str(next(net.hosts()))
+        vms = _pve_vms()
+        try: import devices as _dv; reg = _dv.REG["devices"]
+        except Exception: reg = {}
         d = load(); by_ip = {st(k).get("ip"): k for k in d["machines"] if st(k).get("ip")}
+        by_word = {v.split(" ")[0].lower(): v for v in known.values()}
         devs, seen_vm = [], set()
-        net = ipaddress.ip_network(LAN)
-        up |= {i for i, (m, alive) in neigh.items() if alive and ipaddress.ip_address(i) in net}
+        pve_ip, router_ip = _host(PVE), _host(ROUTER) or gateway
         for ip in sorted(up, key=lambda s: tuple(int(x) for x in s.split("."))):
+            if ipaddress.ip_address(ip) not in net: continue
             mac = neigh.get(ip, ("", False))[0]; vm = vms.get(mac)
+            k = mac or "ip:" + ip
             try: dns = socket.gethostbyaddr(ip)[0].split(".")[0]
             except Exception: dns = ""
-            name = known.get(ip) or known.get(mac) or (vm and vm["name"]) or dns or ""
+            nb = ((reg.get(k) or {}).get("probe") or {}).get("netbios") or ""
+            name = known.get(k) or (vm and vm["name"]) or ""
+            if not name and (dns.lower() in by_word or nb.lower() in by_word):     # a saved machine on a new address
+                name = by_word.get(dns.lower()) or by_word.get(nb.lower())
+            name = name or dns
             if vm: seen_vm.add(vm["vmid"])
-            enrolled = by_ip.get(ip) or next((k for k in d["machines"] if name and k.lower() == name.split(" ")[0].lower()), None)
-            devs.append({"ip": ip, "mac": mac, "name": name, "dns": dns, "up": True, "enrolled": enrolled,
-                         "kind": "vm" if vm else ("lab" if (known.get(ip) or known.get(mac)) else "device"),
-                         "vmid": vm and vm["vmid"]})
-        for mac, vm in vms.items():                 # VMs with no answer on the LAN (stopped, or no network)
+            enrolled = by_ip.get(ip) or next((m for m in d["machines"] if name and m.lower() == name.split(" ")[0].lower()), None)
+            kind = ("self" if ip in me else "router" if ip == router_ip else "host" if ip == pve_ip else "vm" if vm else
+                    "lab" if known.get(k) or enrolled else "device")
+            devs.append({"ip": ip, "mac": mac, "name": name, "dns": dns, "up": True, "enrolled": enrolled, "kind": kind, "vmid": vm and vm["vmid"]})
+        for mac, vm in vms.items():                 # VMs with no answer on the network (stopped, or no network)
             if vm["vmid"] in seen_vm: continue
             seen_vm.add(vm["vmid"])
             devs.append({"ip": "", "mac": mac, "name": vm["name"], "dns": "", "up": False, "kind": "vm", "vmid": vm["vmid"],
                          "status": vm["status"], "enrolled": next((k for k in d["machines"] if k.lower() == vm["name"].lower()), None)})
-        FOUND.update(at=time.time(), devices=devs, error="" if vms or not PVE else "Proxmox list unavailable")
+        here = {x["name"] for x in devs if x["kind"] == "lab"}
+        for key, nm in known.items():               # your named machines not answering: keep them on the map as offline
+            if nm in here: continue
+            here.add(nm)
+            r = reg.get(key) or {}
+            devs.append({"ip": key[3:] if key.startswith("ip:") else r.get("ip") or "", "mac": "" if key.startswith("ip:") else key,
+                         "name": nm, "dns": r.get("dns") or "", "up": False, "kind": "lab", "vmid": None, "last": r.get("last"),
+                         "enrolled": next((m for m in d["machines"] if m.lower() == nm.split(" ")[0].lower()), None)})
+        FOUND.update(at=time.time(), devices=devs, gateway=router_ip, lanscan=bool(ls),
+                     error="" if vms or not PVE else "Proxmox list unavailable (is the assistant's SSH key on it?)")
+        try:
+            import devices
+            devices.on_scan(devs)
+        except Exception as e: log("devices: %s" % e)
     except Exception as e:
         FOUND.update(at=time.time(), error=str(e)[:200])
 
 
 def scanner():
     while True:
-        scan(); time.sleep(SCAN_EVERY)
+        scan(); time.sleep(SCAN_EVERY if not _lanscan() else 60)
 
 
 def systems():
@@ -172,14 +208,25 @@ def systems():
                     "screen": i.get("screen"), "user": i.get("user"), "host": i.get("hostname"), "paused": bool(i.get("paused")),
                     "agent": i.get("agent")})
     pend = [{"name": k, "os": p["os"], "asked": p["asked"], "from": p.get("from")} for k, p in d["pending"].items()]
+    try: import telemetry; tel = telemetry.snapshot()
+    except Exception as e: tel = {"nodes": {}, "errors": {"telemetry": str(e)[:200]}}
+    try: import devices; dv = devices.public(); ctl = devices.controls()
+    except Exception as e: dv, ctl = {"devices": {}, "events": [], "error": str(e)[:200]}, {}
+    try: import guardian; gd = guardian.public_view()
+    except Exception as e: gd = {"error": str(e)[:200]}
     return {"systems": out, "pending": pend, "found": FOUND["devices"], "scanned": round(now - FOUND["at"]) if FOUND["at"] else None,
-            "scan_error": FOUND["error"]}
+            "scan_error": FOUND["error"], "gateway": FOUND["gateway"], "lanscan": FOUND["lanscan"], "lan": LAN,
+            "telemetry": tel, "devices": dv["devices"], "events": dv["events"], "controls": ctl, "guardian": gd}
 
 
 # ------------------------------------------------------------------ installers for new computers
 # The HUD shows a one-line command per OS. The installer it downloads is generated here with this assistant's address,
 # its HTTPS root (only when it uses its own certificate, not Tailscale's public one) and the agent's SHA-384 checksum.
-AGENT_FILES = {"hands_agent_windows.py": "windows/hands_agent_windows.py", "hands_agent_macos.py": "macos/hands_agent_macos.py"}
+AGENT_FILES = {"hands_agent_windows.py": "windows/hands_agent_windows.py", "hands_agent_macos.py": "macos/hands_agent_macos.py",
+               "hands_agent_linux.py": "linux/hands_agent_linux.py"}
+INSTALLERS = {"install-macos.sh": ("macos/install-macos.tmpl.sh", "hands_agent_macos.py"),
+              "install-windows.ps1": ("windows/install-windows.tmpl.ps1", "hands_agent_windows.py"),
+              "install-linux.sh": ("linux/install-linux.tmpl.sh", "hands_agent_linux.py")}
 
 
 def _own_ca():
@@ -192,9 +239,9 @@ def download(fn):
     if fn in AGENT_FILES:
         p = os.path.join(AGENTS, AGENT_FILES[fn])
         return open(p, "rb").read() if os.path.isfile(p) else None
-    tmpl = {"install-macos.sh": "macos/install-macos.tmpl.sh", "install-windows.ps1": "windows/install-windows.tmpl.ps1"}.get(fn)
+    tmpl, agent_fn = INSTALLERS.get(fn, (None, None))
     if not tmpl or not PUBLIC_URL: return None
-    agent = download("hands_agent_macos.py" if fn.endswith(".sh") else "hands_agent_windows.py")
+    agent = download(agent_fn)
     t = open(os.path.join(AGENTS, tmpl), encoding="utf-8").read()
     t = (t.replace("__HUB__", PUBLIC_URL).replace("__CA__", _own_ca())
           .replace("__AGENT_SHA384__", hashlib.sha384(agent).hexdigest())
@@ -212,6 +259,11 @@ def installers():
         h = hashlib.sha384(b).hexdigest()
         out["macos"] = (f"curl -fsS{k} {PUBLIC_URL}/hands/dl/install-macos.sh -o /tmp/jh.sh && "
                         f"[ \"$(shasum -a 384 /tmp/jh.sh | cut -d' ' -f1)\" = \"{h}\" ] && bash /tmp/jh.sh")
+    b = download("install-linux.sh")
+    if b:
+        h = hashlib.sha384(b).hexdigest()
+        out["linux"] = (f"curl -fsS{k} {PUBLIC_URL}/hands/dl/install-linux.sh -o /tmp/jh.sh && "
+                        f"[ \"$(sha384sum /tmp/jh.sh | cut -d' ' -f1)\" = \"{h}\" ] && bash /tmp/jh.sh")
     b = download("install-windows.ps1")
     if b:
         h = hashlib.sha384(b).hexdigest().upper()
@@ -264,7 +316,7 @@ def call(d, name, args):
         if d["pending"]: lines.append("waiting for the owner's approval: " + ", ".join(d["pending"]))
         other = [f"{x['name'] or '?'} ({x['ip'] or 'VM ' + str(x.get('vmid'))}{', ' + x['status'] if x.get('status') else ''})"
                  for x in FOUND["devices"] if not x.get("enrolled") and x["kind"] in ("vm", "lab")]
-        if other: lines.append("Lab machines seen on the network but NOT connected to Jarvis Hands (no screen/shell control; "
+        if other: lines.append("Machines seen on the network but NOT connected with Hands (no screen/shell control; "
                                "reach them over SSH or their web UI if you have access): " + ", ".join(other))
         nd = sum(1 for x in FOUND["devices"] if x["kind"] == "device" and not x.get("enrolled"))
         if nd: lines.append(f"Plus {nd} other devices answering on the LAN (phones, TVs, IoT...).")
@@ -272,7 +324,7 @@ def call(d, name, args):
     args = dict(args); mname = pick(d, args.pop("machine", None))
     if not online(mname):
         return {"content": [{"type": "text", "text": f"{mname} is offline: it is off, asleep or locked, or its owner "
-                             "stopped Jarvis Hands there."}], "isError": True}
+                             "stopped Hands there."}], "isError": True}
     jid = uuid.uuid4().hex; s = st(mname)
     with s["cv"]:
         s["jobs"].append({"id": jid, "tool": name, "args": args, "ts": int(time.time())}); s["cv"].notify_all()
@@ -389,6 +441,20 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         self._read()
         u = urlparse(self.path)
+        if u.path in ("/systems/power", "/systems/probe", "/systems/name") and local_only(self):
+            # local only: the bridge calls these after checking the signed-in Open WebUI user is the admin (owner)
+            try: b = self._body(); import devices
+            except Exception: return self._json(400, {"error": "bad request"})
+            if u.path.endswith("power"): res = devices.power(str(b.get("key", "")), str(b.get("action", "")), str(b.get("confirm", "")), str(b.get("who", "owner"))[:40])
+            elif u.path.endswith("probe"): res = devices.reprobe(str(b.get("mac", "")))
+            else: res = devices.set_name(str(b.get("mac", "")), str(b.get("label", "")))
+            log("SYSTEMS %s %s" % (u.path, json.dumps(b)[:200])); return self._json(200, res)
+        if u.path == "/systems/guard" and local_only(self):
+            # local only: the guardian's owner buttons (rename / auto-block / unblock / block / allow); the bridge checked the admin
+            try: b = self._body(); import guardian
+            except Exception: return self._json(400, {"error": "bad request"})
+            res = guardian.owner(str(b.get("action", "")), str(b.get("ip", "") or b.get("name", "")))
+            log("KAGE owner %s %s by %s -> %s" % (b.get("action"), b.get("ip") or b.get("name"), b.get("who"), res.get("message"))); return self._json(200, res)
         if u.path in ("/systems/approve", "/systems/reject", "/systems/rescan") and local_only(self):
             # local only: the bridge calls these after checking the signed-in Open WebUI user is an admin
             try: b = self._body()
@@ -459,6 +525,10 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "serve"
     if cmd == "serve":
         save(load()); log("hub started")
+        try:                                              # live temps, parts, firmware, power (network map), the guardian
+            import telemetry, devices, guardian
+            telemetry.start(sys.modules[__name__]); devices.start(sys.modules[__name__]); guardian.start(sys.modules[__name__])
+        except Exception as e: log("map modules not started: %s" % e)
         threading.Thread(target=scanner, daemon=True).start()
         class Srv(ThreadingHTTPServer):
             daemon_threads = True

@@ -1,0 +1,19 @@
+# Added by the installer on Linux: a small helper on the host's own network that sees your whole LAN, so the network map
+# shows each device's maker, finds smart TVs and speakers, knows your router, and can wake computers (Wake-on-LAN).
+# It only listens; it never opens a port. Docker Desktop (Windows/macOS) can't do this, so there the map works by
+# address only.
+services:
+  lanscan:
+    restart: unless-stopped
+    image: byoj-core:local
+    pull_policy: never              # built locally with the core service, never downloaded
+    network_mode: host
+    user: "1000:1000"
+    cap_add: [NET_RAW]
+    environment:
+      JARVIS_LAN: ${JARVIS_LAN:-}
+      JARVIS_DATA: /data
+    command: ["python3", "/app/app/lanscan.py"]
+    volumes:
+      - core-data:/data
+    depends_on: [core]

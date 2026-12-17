@@ -7,7 +7,7 @@ x-restart: &restart
   restart: unless-stopped
 
 services:
-  core:                                   # the brain (Claude Code), bridge, encrypted journal, Hands hub
+  core:                                   # the brain (Claude Code), bridge, encrypted journal, Hands hub, map, guardian
     <<: *restart
     build:
       context: ..
@@ -22,6 +22,14 @@ services:
       JARVIS_PUBLIC_URL: ${JARVIS_PUBLIC_URL:-}
       JARVIS_LAN: ${JARVIS_LAN:-}
       JARVIS_PVE: ${JARVIS_PVE:-}
+      JARVIS_ROUTER: ${JARVIS_ROUTER:-}
+      JARVIS_HOST_IP: ${JARVIS_HOST_IP:-}
+      KAGE_NAME: ${KAGE_NAME:-}
+      KAGE_AUTOBLOCK: ${KAGE_AUTOBLOCK:-false}
+      ENABLE_OLLAMA: ${ENABLE_OLLAMA:-false}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      JARVIS_FAST_MODEL: ${JARVIS_FAST_MODEL:-llama3.2:3b}
+      JARVIS_EARS_URL: http://ears:8771
       JARVIS_OWUI_URL: http://openwebui:8080
       TZ: ${TZ:-UTC}
     volumes:
@@ -63,6 +71,15 @@ services:
   proxy:                                  # HTTPS + routes; the only service with ports on the host
     <<: *restart
     image: caddy:${CADDY_TAG:-2.8.4}
+    # Caddy keeps its certificate authority root-only. Publish a readable copy of the PUBLIC root certificate (never
+    # the key) to /data/public, so the assistant can hand it to your devices (<address>/hands/ca.pem).
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        (while :; do f=/data/caddy/pki/authorities/local/root.crt
+          if [ -f "$$f" ]; then mkdir -p /data/public && chmod 755 /data/public && cp "$$f" /data/public/.root.tmp &&
+            chmod 644 /data/public/.root.tmp && mv /data/public/.root.tmp /data/public/root.crt; fi; sleep 60; done) &
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     environment:
       JARVIS_SITES: ${JARVIS_SITES:-https://localhost}
       JARVIS_DEFAULT_SNI: ${JARVIS_DEFAULT_SNI:-localhost}
@@ -71,10 +88,27 @@ services:
       - "127.0.0.1:${LOCAL_HTTP_PORT:-3000}:80"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-extra:/etc/caddy/extra:ro
       - caddy-data:/data
       - caddy-config:/config
 
-  ollama:                                 # optional local models (chat titles, offline questions)
+  ears:                                   # optional: wake word, voice ID and face ID, all on this machine
+    <<: *restart
+    profiles: ["ears"]
+    build:
+      context: ..
+      dockerfile: ears/Dockerfile
+    image: byoj-ears:local
+    environment:
+      JARVIS_NAME: ${JARVIS_NAME:-Jarvis}
+      JARVIS_OWUI_URL: http://openwebui:8080
+      EARS_DEVICE: ${EARS_DEVICE:-cpu}
+      EARS_LANGUAGES: ${EARS_LANGUAGES:-en}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ears-data:/data
+
+  ollama:                                 # optional: the fast lane (instant answers from a small local model)
     <<: *restart
     profiles: ["ollama"]
     image: ollama/ollama:${OLLAMA_TAG:-latest}
@@ -102,4 +136,5 @@ volumes:
   caddy-data:
   caddy-config:
   ollama-data:
+  ears-data:
   tailscale-state:

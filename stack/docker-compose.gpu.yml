@@ -1,5 +1,5 @@
 # Added by the installer when an NVIDIA GPU and the NVIDIA Container Toolkit are present: the voice and local models
-# run on the GPU.
+# run on the GPU, and the core can read the GPU's temperature for the network map.
 services:
   tts:
     image: ghcr.io/remsky/kokoro-fastapi-gpu:${KOKORO_TAG:-v0.2.4}
@@ -18,3 +18,26 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+  ears:
+    build:
+      context: ..
+      dockerfile: ears/Dockerfile
+      args:
+        EARS_GPU: "1"
+    environment:
+      EARS_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+  core:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [utility]

@@ -1,0 +1,11 @@
+# Ears: the microphone button goes here first; if Ears is down, Open WebUI's own Whisper answers instead.
+handle /api/v1/audio/transcriptions {
+	reverse_proxy ears:8771 openwebui:8080 {
+		lb_policy first
+		lb_try_duration 2s
+		fail_duration 20s
+	}
+}
+handle /hud/ears/* {
+	reverse_proxy ears:8771
+}

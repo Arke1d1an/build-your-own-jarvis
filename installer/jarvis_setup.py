@@ -6,13 +6,15 @@ Command line, no questions:  python3 installer/jarvis_setup.py install --yes --n
     --target local | ssh://user@host | proxmox://root@host     where the assistant should run (default: ask)
     --voice am_michael|af_heart|bm_george|bf_emma|am_adam|af_bella     --model claude-sonnet-5-5|claude-opus-5-5|claude-haiku-5-5
     --no-tailscale  --ollama  --no-ollama  --https-port 443  --lan 192.168.1.0/24|off  --pve root@192.168.1.10
+    --router admin@192.168.1.1 (pfSense/OPNsense, read with the assistant's SSH key)  --ears  --no-ears
+    --ninja-name NAME (your guardian's name; made up if not given)  --autoblock (let him block attackers on a pfSense router)
 Other commands:  detect | scan | status | logs [service] | update | restart | stop | start | tailscale | url | ca |
-                 backup [folder] | uninstall [--purge]
+                 login (sign in to your Claude plan) | backup [folder] | uninstall [--purge]
 """
 import argparse, base64, getpass, ipaddress, json, os, platform, re, secrets, shutil, socket, subprocess, sys, tarfile, time
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STACK = os.path.join(ROOT, "stack")
 ENV = os.path.join(STACK, ".env")
@@ -249,8 +251,10 @@ def compose(*args, capture=False, check=True, timeout=None):
     env = read_env()
     if env.get("USE_GPU") == "1":
         files += ["-f", os.path.join(STACK, "docker-compose.gpu.yml")]
+    if env.get("LANSCAN") == "1":
+        files += ["-f", os.path.join(STACK, "docker-compose.lan.yml")]
     profiles = []
-    for p in ("tailscale", "ollama"):
+    for p in ("tailscale", "ollama", "ears"):
         if env.get("ENABLE_" + p.upper()) in ("1", "true"):
             profiles += ["--profile", p]
     return run(["docker", "compose", "--env-file", ENV] + files + profiles + list(args), capture=capture, check=check,
@@ -305,8 +309,21 @@ def install_here(o, hw):
         "ENABLE_TAILSCALE": "1" if o["tailscale"] else "0", "TS_HOSTNAME": slug(o["name"]),
         "ENABLE_OLLAMA": "true" if o["ollama"] else "false", "USE_GPU": "1" if gpu else "0",
         "TZ": o.get("tz") or env.get("TZ") or guess_tz(),
+        "JARVIS_ROUTER": o.get("router") or env.get("JARVIS_ROUTER", ""), "JARVIS_HOST_IP": ip if ip != "127.0.0.1" else "",
+        "KAGE_NAME": o.get("ninja_name") or env.get("KAGE_NAME", ""),
+        "KAGE_AUTOBLOCK": "true" if o.get("autoblock") or env.get("KAGE_AUTOBLOCK") == "true" else "false",
+        "ENABLE_EARS": "true" if o.get("ears") else "false", "EARS_DEVICE": "cuda" if gpu else "cpu",
+        # the network helper needs the host's own network: Linux Docker Engine only (not Docker Desktop)
+        "LANSCAN": "1" if hw["os"] == "Linux" and lan != "off" and not is_docker_desktop() else "0",
     })
     write_env(env)
+    extra = os.path.join(STACK, "caddy-extra")
+    os.makedirs(extra, exist_ok=True)
+    ears_route = os.path.join(extra, "ears.caddy")
+    if o.get("ears"):
+        shutil.copy(os.path.join(extra, "ears.caddy.example"), ears_route)
+    elif os.path.exists(ears_route):
+        os.remove(ears_route)
     info = {"mode": o.get("mode", "standalone"), "target": o.get("target_desc", "this computer"), "installed": time.strftime("%Y-%m-%d"),
             "version": VERSION, "hardware": {k: hw[k] for k in ("os", "os_version", "arch", "cpus", "ram_gb", "gpus", "virtual")}}
     with open(os.path.join(STACK, "install.json"), "w") as f:
@@ -314,13 +331,20 @@ def install_here(o, hw):
     say("Building and starting the containers. The first time downloads about 3-6 GB; this can take a while...")
     compose("up", "-d", "--build", "--remove-orphans")
     if o["ollama"]:
-        say("Fetching a small local model for chat titles (qwen3:4b)...")
-        compose("exec", "-T", "ollama", "ollama", "pull", "qwen3:4b", check=False)
+        say("Fetching the fast lane's small local model (llama3.2:3b, about 2 GB)...")
+        compose("exec", "-T", "ollama", "ollama", "pull", env.get("JARVIS_FAST_MODEL") or "llama3.2:3b", check=False)
+    if o.get("ears"):
+        say("Ears downloads its speech and face models on its first start (0.6-2 GB); it is ready a few minutes later.")
     wait_healthy()
     if o["tailscale"]:
         tailscale_login(wait=not o["yes"])
     finish(o)
     return 0
+
+
+def is_docker_desktop():
+    r = run(["docker", "info", "--format", "{{.OperatingSystem}}"], check=False, capture=True)
+    return "Docker Desktop" in ((r.stdout or "") if r else "")
 
 
 def guess_tz():
@@ -407,10 +431,13 @@ def finish(o):
     if ".ts.net" not in url:
         say("     Your browser will warn about the certificate the first time: it is the assistant's own. Continue.")
     say("  2. Create the first account - it becomes the owner (admin).")
-    say("  3. A setup panel appears: paste your Anthropic API key there (https://console.anthropic.com).")
-    say("     The key is checked, stored encrypted, and never goes into a chat.")
-    say("  4. Talk to %s. Click its head for Systems connected, to add your other computers." % o["name"])
-    say("\n  Control it with:  %s status | logs | update | restart | stop | tailscale | backup" %
+    say("  3. A setup panel appears: paste your Anthropic API key there (https://console.anthropic.com),")
+    say("     or choose your Claude plan (Pro/Max) and run  %s login  here once." % ("jarvisctl.cmd" if IS_WIN else "./jarvisctl"))
+    say("     A key is checked, stored encrypted, and never goes into a chat.")
+    say("  4. Set your home (house, apartment, office) for the network map, and meet your guardian ninja:")
+    say("     click the %s title in the HUD, or press Ctrl+Alt+N." % o["name"].upper())
+    say("  5. Click the head's \u25a6 button for Systems connected, to add your other computers (Windows, Mac, Linux).")
+    say("\n  Control it with:  %s status | logs | update | restart | stop | tailscale | login | backup" %
         ("jarvisctl.cmd" if IS_WIN else "./jarvisctl"))
 
 
@@ -419,9 +446,9 @@ def pack_repo():
     """The project as a .tar.gz in memory (without local settings)."""
     import io
     buf = io.BytesIO()
-    skip = {".git", "__pycache__", ".env", "install.json"}
+    skip = {".git", "__pycache__", ".env", "install.json", "ears.caddy"}
     with tarfile.open(fileobj=buf, mode="w:gz") as t:
-        for top in ("core", "hands", "stack", "installer", "apps", "optional", "docs", "install.sh", "jarvisctl", "README.md", "LICENSE",
+        for top in ("core", "ears", "hands", "stack", "installer", "apps", "optional", "docs", "install.sh", "jarvisctl", "README.md", "LICENSE",
                     "SECURITY.md"):
             p = os.path.join(ROOT, top)
             if os.path.exists(p):
@@ -445,8 +472,14 @@ def install_remote(o, dest):
              "--mode", "server"]
     flags += [] if o["tailscale"] else ["--no-tailscale"]
     flags += ["--ollama"] if o["ollama"] else ["--no-ollama"]
-    if o.get("pve"):
-        flags += ["--pve", o["pve"]]
+    flags += ["--ears"] if o.get("ears") else ["--no-ears"]
+    for k in ("pve", "router", "lan"):
+        if o.get(k):
+            flags += ["--" + k, o[k]]
+    if o.get("ninja_name"):
+        flags += ["--ninja-name", o["ninja_name"]]
+    if o.get("autoblock"):
+        flags += ["--autoblock"]
     q = " ".join("'%s'" % f.replace("'", "'\\''") for f in flags)
     r = subprocess.run(["ssh", "-t", dest, "cd ~/%s && sh install.sh %s" % (folder, q)])
     return r.returncode
@@ -593,9 +626,13 @@ def wizard(a):
                                             "1", ["1", "2", "3"])) - 1]
     ts = a.tailscale if a.tailscale is not None else yes("Use Tailscale so your phone and laptop can reach %s from anywhere, privately?" % name)
     big = hw["ram_gb"] >= 16 or any(g["vendor"] == "nvidia" for g in hw["gpus"])
-    oll = a.ollama if a.ollama is not None else (target == "local" and big and yes("Add a small local model (Ollama) for chat titles and offline questions?", False))
-    o = {"name": name, "owner": owner, "voice": voice, "model": model, "tailscale": ts, "ollama": oll, "yes": a.yes,
-         "https_port": a.https_port, "local_port": a.local_port, "lan": a.lan, "pve": a.pve,
+    oll = a.ollama if a.ollama is not None else (big and yes("Add the fast lane: a small local model (Ollama) that answers quick questions "
+                                                                  "instantly and for free? (about 2 GB; best with 16 GB RAM or a GPU)", False))
+    ears = a.ears if a.ears is not None else yes("Add Ears: wake word (\"%s, ...\"), voice ID and face ID, all on your own server? "
+                                                 "(downloads 0.6-2 GB)" % name, False)
+    o = {"name": name, "owner": owner, "voice": voice, "model": model, "tailscale": ts, "ollama": oll, "ears": ears, "yes": a.yes,
+         "https_port": a.https_port, "local_port": a.local_port, "lan": a.lan, "pve": a.pve, "router": a.router,
+         "ninja_name": a.ninja_name, "autoblock": a.autoblock,
          "mode": a.mode or ("server" if hw["os"] == "Linux" else "standalone")}
     return deploy(o, target, hw)
 
@@ -672,6 +709,9 @@ def main():
     p.add_argument("--ollama", dest="ollama", action="store_true", default=None)
     p.add_argument("--no-ollama", dest="ollama", action="store_false")
     p.add_argument("--https-port", type=int); p.add_argument("--local-port", type=int); p.add_argument("--lan"); p.add_argument("--pve"); p.add_argument("--mode")
+    p.add_argument("--ears", dest="ears", action="store_true", default=None)
+    p.add_argument("--no-ears", dest="ears", action="store_false")
+    p.add_argument("--router"); p.add_argument("--ninja-name"); p.add_argument("--autoblock", action="store_true")
     p.add_argument("--purge", action="store_true")
     a = p.parse_args()
     c = a.command
@@ -679,11 +719,11 @@ def main():
         if a.yes:
             a.name = a.name or "Jarvis"; a.owner = a.owner or getpass.getuser().title(); a.voice = a.voice or "bm_george"
             a.model = a.model or "claude-sonnet-5-5"; a.target = a.target or "local"
-            a.tailscale = True if a.tailscale is None else a.tailscale; a.ollama = bool(a.ollama)
+            a.tailscale = True if a.tailscale is None else a.tailscale; a.ollama = bool(a.ollama); a.ears = bool(a.ears)
             hw = detect()
             o = {"name": a.name, "owner": a.owner, "voice": a.voice, "model": a.model, "tailscale": a.tailscale, "ollama": a.ollama,
-                 "yes": True, "https_port": a.https_port, "local_port": a.local_port, "lan": a.lan, "pve": a.pve,
-                 "mode": a.mode or "server"}
+                 "ears": a.ears, "yes": True, "https_port": a.https_port, "local_port": a.local_port, "lan": a.lan, "pve": a.pve,
+                 "router": a.router, "ninja_name": a.ninja_name, "autoblock": a.autoblock, "mode": a.mode or "server"}
             return deploy(o, a.target, hw)
         return wizard(a)
     if c == "detect":
@@ -703,10 +743,16 @@ def main():
         return cmd_update()
     if c == "tailscale":
         tailscale_login(); return 0
+    if c == "login":       # sign the brain in to the owner's Claude plan (Pro/Max): opens a link to approve in a browser
+        say("Signing %s in to your Claude plan. Open the link it shows, approve, and paste the code back here if asked." % read_env().get("JARVIS_NAME", "the assistant"))
+        r = compose("exec", "core", "claude", "auth", "login", check=False)
+        say("Then open Settings (<address>/#assistant-setup) and choose \"My Claude plan\"." if r and r.returncode == 0 else
+            "Sign-in did not finish. Run it again when ready.", "g" if r and r.returncode == 0 else "y")
+        return 0
     if c == "url":
         say(read_env().get("JARVIS_PUBLIC_URL", "(not installed)")); return 0
     if c == "ca":          # the assistant's own certificate authority, to compare in the desktop app / install on phones
-        r = compose("exec", "-T", "core", "cat", "/caddy-data/caddy/pki/authorities/local/root.crt", capture=True, check=False)
+        r = compose("exec", "-T", "core", "cat", "/caddy-data/public/root.crt", capture=True, check=False)
         pem = r.stdout.strip()
         if not pem.startswith("-----BEGIN CERTIFICATE"):
             say("Certificate not found yet (is the assistant running?)", "y"); return 1

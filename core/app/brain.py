@@ -12,7 +12,7 @@ import json, os, re, subprocess, time
 
 import vault
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 DATA = vault.DATA
 CONFIG = os.path.join(DATA, "config.json")
 WORKSPACE = os.path.join(DATA, "workspace")

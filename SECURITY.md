@@ -9,6 +9,11 @@
 | Connections from anywhere | Tailscale (WireGuard) plus HTTPS with a real Let's Encrypt certificate for your `*.ts.net` name. No ports are opened on your router. |
 | Commands to your computers (Hands) | Each computer has its own 256-bit key. Every job and result is signed with **HMAC-SHA-384** and time-limited, and downloads are checked with **SHA-384**. A new computer does nothing until the owner approves it in the HUD. Agents run as the signed-in user, never as admin. |
 | Who can use the assistant | Open WebUI accounts. The first account is the owner (admin). Settings, the API key, approvals and installers are admin-only and checked on the server. |
+| Your guardian (network watch) | Reads only: the proxy's access log, the local network's neighbour table and, if you connect one, your router's firewall log over SSH with the assistant's own key. **Watch-only by default.** Blocking needs a pfSense router **and** the owner switching auto-block on; it then blocks only public internet addresses, for 24 hours, at most 40 a day, never your own networks, and reports each block. |
+| Power buttons on the map | Owner only (Open WebUI admin, checked on the server), always confirmed in the browser, and only for machines the assistant can already reach (Proxmox API/SSH, its SSH key, Hands, or Wake-on-LAN). |
+| Ears (voice and face ID) | Runs on your server; audio and camera frames are processed in memory and not kept. Voice and face profiles are numbers (embeddings), stored encrypted with AES-256-GCM. The face models are downloaded once and checked against a SHA-256 checksum. |
+| Your home's location | Your city is guessed from your public IP (ipwho.is). If you type your address, it goes once to OpenStreetMap (Nominatim and Overpass) to fetch the building's outline, and **is not stored**: only the outline (in metres, without coordinates), the number of floors and a label you choose. |
+| Claude plan sign-in | `./jarvisctl login` runs Claude Code's own sign-in inside the core container. The sign-in is kept in the `core-data` volume; the assistant never sees your password. |
 | Internal tokens | Random 256-bit tokens in `stack/.env` (mode 600). They are not the API key. |
 
 The API key never travels through a chat. It goes from the setup panel to your own server, is checked with
@@ -34,6 +39,7 @@ US national security systems use. To be precise about what that does and does no
   can read the memory.
 - Use the Tailscale address. Don't forward ports on your router to the assistant.
 - Give Hands only to computers you own, and remove ones you no longer use.
+- Leave auto-block off until you have watched your guardian's reports for a while.
 - Update regularly: `./jarvisctl update`.
 
 ## Reporting a problem

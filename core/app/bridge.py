@@ -9,12 +9,12 @@
 /chat and /run need the shared bridge token (only Open WebUI has it); /hud/* needs the signed-in Open WebUI user's
 own token (checked against Open WebUI); setup and approvals need an admin (the owner).
 """
-import base64, hashlib, hmac, json, os, re, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, uuid
+import base64, hashlib, hmac, json, os, re, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APP = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP)
-import vault, brain, journal  # noqa: E402
+import vault, brain, journal, fastlane, bridge_env, home  # noqa: E402
 
 DATA = vault.DATA
 DIR = brain.WORKSPACE                          # Claude Code's working folder (handbook, helper agents, notes)
@@ -45,14 +45,8 @@ def log(line):
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line.replace("\n", " ")[:2000] + "\n")
 
 
-def configured():
-    return bool(vault.get_secret("anthropic_api_key"))
-
-
-def claude_env():
-    """Claude Code gets the owner's API key (decrypted from the vault) for the run only; it is never stored in plain."""
-    env = {k: v for k, v in os.environ.items() if k != "JARVIS_BRIDGE_TOKEN"}
-    return dict(env, ANTHROPIC_API_KEY=vault.get_secret("anthropic_api_key") or "", DISABLE_AUTOUPDATER="1")
+configured = bridge_env.configured     # API key saved, or signed in to the owner's Claude plan
+claude_env = bridge_env.claude_env     # the key is decrypted for the run only; it is never stored in plain
 
 
 # ---------------------------------------------------------------- live state for the head display
@@ -83,6 +77,10 @@ class Hud:
                 r["agents"].pop(tool_id, None)
             else:
                 r["agents"][tool_id] = desc[:60]
+
+    def drop(self, rid):
+        with self.lock:
+            self.runs.pop(rid, None)
 
     def end(self, rid, ok):
         with self.lock:
@@ -237,25 +235,128 @@ def context_block():
                      "On the network but not connected: %s." % (", ".join(on) or "none", ", ".join(off) or "none", ", ".join(lab) or "none"))
         if s["pending"]:
             parts.append("\nWaiting for the owner's approval in the HUD: %s." % ", ".join(p["name"] for p in s["pending"]))
+        g = s.get("guardian") or {}
+        if g.get("name"):
+            parts.append("\n\n## Your guardian\n%s is the ninja who watches the owner's network for you (new devices, the "
+                         "front door, %s). Recent: %s" % (g["name"], "the router's firewall" if g.get("router") else "no router connected",
+                                                          "; ".join(i.get("text", "")[:140] for i in (g.get("incidents") or [])[-5:]) or "nothing to report."))
     except Exception:
         pass
     return "".join(parts)
 
 
+LEARNED = os.path.join(DATA, "learned")
+
+
+def learned_block():
+    """What the nightly self-review taught the assistant, and changes it proposed that wait for the owner's OK."""
+    out = ""
+    try:
+        with open(os.path.join(LEARNED, "lessons.md")) as f:
+            lessons = f.read()[:5000].strip()
+        if lessons:
+            out += ("\n\n## Lessons from your nightly self-review (written by you, from past chats; follow them unless the owner "
+                    "says otherwise)\n" + lessons)
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(LEARNED, "proposals.md")) as f:
+            waiting = len(re.findall(r"(?im)^\s*status:\s*waiting", f.read()))
+        if waiting:
+            out += ("\n\n## Improvement proposals waiting for the owner\n%d proposal(s) in %s/proposals.md wait for the owner's OK. "
+                    "Mention them briefly once, at a natural moment (not mid-task). When the owner approves one, carry it out, "
+                    "then set its status to done; if they decline, set it to declined." % (waiting, LEARNED))
+    except OSError:
+        pass
+    return out
+
+
+EARS = os.environ.get("JARVIS_EARS_URL", "http://ears:8771")
+
+
+def ears_block(who):
+    """Who is talking, from Ears (voice ID and face ID). Only when the owner used their voice or camera in the last 2 min."""
+    try:
+        with urllib.request.urlopen(EARS + "/who?" + urllib.parse.urlencode({"name": who}), timeout=2) as r:
+            w = json.loads(r.read() or b"{}")
+    except Exception:
+        return ""
+    v, f = w.get("voice"), w.get("face")
+    v = v if v and v.get("ago", 999) < 120 else None
+    f = f if f and f.get("ago", 999) < 120 else None
+    if not v and not f:
+        return ""
+    lines = []
+    if v:
+        lines.append({"owner": "the voice matches %s's taught voice (score %s)" % (who, v.get("score")),
+                      "unsure": "the voice only partly matches %s's taught voice (score %s)" % (who, v.get("score")),
+                      "someone else": "the voice does NOT match %s's taught voice (score %s): someone else may be talking" % (who, v.get("score")),
+                      "not taught yet": "%s has not taught you their voice yet" % who}.get(v.get("label"), "voice check: %s" % v.get("label")))
+    if f:
+        lines.append("the camera %s (score %s)" % ("sees %s's face" % who if f.get("label") == "owner" else "sees someone who is NOT %s" % who, f.get("score")))
+    return ("\n\n## Who is talking (Ears: voice and face ID)\nThe last spoken message: " + "; ".join(lines) + ".\n"
+            "Greet and talk normally either way. If it is not a match, do nothing risky, private or irreversible (restarts, deletes, "
+            "changes, money, reading out private info) on a spoken request alone: ask for it to be typed from the owner's account. "
+            "Voice and face ID help, but they are not proof of identity.")
+
+
+# ---------------------------------------------------------------- fast lane (small local model, when Ollama is on)
+def fast_turn(req, who, emit, chat_id, msg):
+    """Try the local fast lane. Returns a result dict, or None when it should go to Claude."""
+    t0 = time.time()
+    rid = uuid.uuid4().hex
+    HUD.start(rid)
+    HUD.set(rid, "think", "Fast lane")
+    text = None
+    try:
+        try:
+            facts = fastlane.live_facts(hub("/systems"), NAME())
+        except Exception as e:
+            facts = "(live data unavailable: %s)" % e
+        eb = ears_block(who)
+        try:
+            jd = journal.digest()
+        except Exception:
+            jd = ""
+        text = fastlane.answer(req, who, emit, facts, name=NAME(), private_ok="NOT" not in eb, journal=jd)
+    finally:
+        if text:
+            HUD.end(rid, True)
+        else:
+            HUD.drop(rid)
+    secs = round(time.time() - t0, 1)
+    if not text:
+        log("ROUTE [%s] local model handed it to Claude after %ss :: %s" % (chat_id[:8], secs, msg[:200]))
+        return None
+    fastlane.remember(chat_id, msg, text)
+    log("FAST  [%s] %ss :: %s :: %s" % (chat_id[:8], secs, msg[:300], text[:500]))
+    return {"ok": True, "cost_usd": 0, "seconds": secs, "lane": "fast", "text": text}
+
+
 # ---------------------------------------------------------------- one chat turn
 def chat_turn(req, emit):
-    """Run one message through Claude Code; call emit(dict) for each event. Returns result dict."""
+    """Run one message through the fast lane or Claude Code; call emit(dict) for each event. Returns result dict."""
     chat_id = str(req.get("chat_id") or "default")[:120]
     msg = str(req.get("message") or "").strip()
     who = str(req.get("user") or "the owner")[:60]
+    lane, why = fastlane.decide(msg, bool(req.get("images")))
+    if lane == "fast":
+        res = fast_turn(req, who, emit, chat_id, msg)
+        if res:
+            return res
+    elif why != "fast lane off":
+        log("ROUTE [%s] Claude: %s" % (chat_id[:8], why))
     if not configured():
         emit({"t": "text", "v": "I'm not set up yet. The owner (the first account created here) sees a setup panel "
-                                "after signing in: paste the Anthropic API key there, never in a chat."})
+                                "after signing in: paste the Anthropic API key there (never in a chat), or connect a Claude plan."})
         return {"ok": False, "cost_usd": None}
     imgs = save_images(req.get("images") or [])
     if imgs:
         msg += "\n\n(The owner attached %d image(s): %s - look at them with the Read tool.)" % (len(imgs), ", ".join(imgs))
     sid = session_get(chat_id)
+    earlier_fast = fastlane.take_pending(chat_id)
+    if sid and earlier_fast:
+        msg = earlier_fast + msg
     history = req.get("history") or []
     if not sid and history:
         lines = ["%s: %s" % ("Owner" if h.get("role") == "user" else NAME(), str(h.get("content", ""))[:1500]) for h in history[-12:]]
@@ -263,6 +364,12 @@ def chat_turn(req, emit):
     persona = open(PERSONA).read() if os.path.exists(PERSONA) else ""
     persona += "\nYou are talking with %s. Local time on your server: %s." % (who, time.strftime("%A %d %B %Y, %H:%M %Z"))
     persona += context_block()
+    persona += ears_block(who)
+    persona += learned_block()
+    if fastlane.config().get("enabled"):
+        persona += ("\n\n## Your fast lane\nShort questions and small talk are answered instantly by your local fast lane (a small "
+                    "model, no tools). You get the rest. If the owner says it got something wrong, fix it. Live readings "
+                    "(temperatures, load) move within seconds, so a slightly different reading now does not mean it was wrong.")
     c = brain.config()
     model, effort = c.get("model", brain.DEFAULT_MODEL), c.get("effort", "medium")
 
@@ -356,8 +463,11 @@ def chat_turn(req, emit):
             break
     finally:
         HUD.end(rid, result.get("ok"))
-        log("CDONE [%s] ok=%s cost=$%s %ss :: %s" % (chat_id[:8], result.get("ok"), result.get("cost_usd"),
-                                                     round(time.time() - t0), (result.get("text") or "")[:500]))
+        plan = bridge_env.auth_mode() == "subscription"
+        log("CDONE [%s] ok=%s %s=$%s %ss :: %s" % (chat_id[:8], result.get("ok"), "plan" if plan else "cost", result.get("cost_usd"),
+                                                   round(time.time() - t0), (result.get("text") or "")[:500]))
+        if plan:                       # covered by the owner's Claude plan: Claude Code's dollar figure is only an estimate
+            result["cost_usd"] = None
     return result
 
 
@@ -395,17 +505,48 @@ def check_api_key(key):
         return False, "Couldn't reach Anthropic to check the key: %s" % e
 
 
+def guardian_name():
+    try:
+        return (hub("/systems").get("guardian") or {}).get("name")
+    except Exception:
+        return None
+
+
 def setup_state():
     c = brain.config()
+    plan_ok, plan_how = bridge_env.plan_status()
     return {"configured": configured(), "name": c.get("name"), "owner": c.get("owner"), "model": c.get("model"),
             "effort": c.get("effort"), "models": brain.MODELS, "voice": c.get("voice"), "voices": brain.VOICES,
             "public_url": os.environ.get("JARVIS_PUBLIC_URL", ""), "ssh_public_key": brain.ssh_public_key(),
-            "version": brain.VERSION}
+            "version": brain.VERSION, "auth": bridge_env.auth_mode(), "has_api_key": bool(vault.get_secret("anthropic_api_key")),
+            "plan_signed_in": plan_ok, "plan_method": plan_how, "home": home.public(), "home_types": home.TYPES,
+            "reflect": c.get("reflect", True), "reflect_hour": c.get("reflect_hour", 4), "fast_lane": fastlane.config().get("enabled"),
+            "fast_lane_note": fastlane._ready["note"], "ninja": guardian_name(), "ears": ears_on()}
+
+
+_ears = {"at": 0, "on": False}
+
+
+def ears_on():
+    """Is the optional Ears service running? Checked at most once a minute."""
+    if time.time() - _ears["at"] > 60:
+        try:
+            with urllib.request.urlopen(EARS + "/health", timeout=2) as r:
+                _ears["on"] = r.status == 200
+        except Exception:
+            _ears["on"] = False
+        _ears["at"] = time.time()
+    return _ears["on"]
 
 
 def do_setup(body, user):
-    """Save the API key (encrypted), the name and the model, then (re)write the brain. Never logs the key."""
+    """Save the API key (encrypted) or the Claude plan choice, the name, model, home and review settings, then (re)write
+    the brain. Never logs the key."""
     changes = {}
+    auth = str(body.get("auth") or "").strip()
+    if auth in ("api", "subscription"):
+        changes["auth"] = auth
+    use_plan = (changes.get("auth") or bridge_env.auth_mode()) == "subscription"
     key = str(body.get("api_key") or "").strip()
     if key:
         ok, why = check_api_key(key)
@@ -413,17 +554,31 @@ def do_setup(body, user):
             return 400, {"ok": False, "message": why}
         vault.set_secret("anthropic_api_key", key)
         changes["api_key"] = "saved"
-    elif not configured():
-        return 400, {"ok": False, "message": "Paste your Anthropic API key to finish setup."}
+    elif use_plan and not bridge_env.plan_status(force=True)[0]:
+        return 400, {"ok": False, "message": "Not signed in to a Claude plan yet. On the server run:  ./jarvisctl login  "
+                                             "(it opens a sign-in link), then press Save again."}
+    elif not use_plan and not vault.get_secret("anthropic_api_key"):
+        return 400, {"ok": False, "message": "Paste your Anthropic API key to finish setup, or choose your Claude plan."}
     for k in ("name", "owner", "model", "effort", "voice"):
         v = str(body.get(k) or "").strip()
         if v:
             changes[k] = v
+    if "reflect" in body:
+        changes["reflect"] = bool(body.get("reflect"))
+    if str(body.get("reflect_hour", "")).isdigit() and 0 <= int(body["reflect_hour"]) <= 23:
+        changes["reflect_hour"] = int(body["reflect_hour"])
     first = not brain.config().get("setup_done")
     c = brain.update_config({k: v for k, v in changes.items() if k != "api_key"}, setup_done=True)
     brain.render()
     if first:
         brain.seed_journal(user.get("name"))
+    ninja = str(body.get("ninja") or "").strip()
+    if ninja and ninja != guardian_name():
+        try:
+            hub("/systems/guard", {"action": "rename", "name": ninja[:24], "who": user.get("name")})
+            changes["ninja"] = ninja
+        except Exception:
+            pass
     log("SETUP by %s: %s" % (user.get("name"), ", ".join(sorted(changes)) or "no changes"))
     return 200, {"ok": True, "message": "%s is ready." % c.get("name"), "state": setup_state()}
 
@@ -491,15 +646,19 @@ class H(BaseHTTPRequestHandler):
             if path == "/hud/config":
                 c = brain.config()
                 return self._send(200, {"name": c.get("name"), "configured": configured(), "admin": admin,
-                                        "voice": c.get("voice"), "setup_done": bool(c.get("setup_done"))})
+                                        "voice": c.get("voice"), "setup_done": bool(c.get("setup_done")),
+                                        "home": home.public(), "ears": ears_on(), "version": brain.VERSION})
             if path == "/hud/systems":
                 try:
                     res = hub("/systems")
                 except Exception:
                     return self._send(503, {"error": "The Hands hub is not running"})
                 res["admin"] = admin
+                res["home"] = home.public()
+                res["ears"] = ears_on()
                 if not admin:
                     res.pop("installers", None)
+                    res.pop("controls", None)
                 return self._send(200, res)
             if not admin:
                 return self._send(403, {"ok": False, "message": "Only the owner (admin) can do that."})
@@ -516,6 +675,33 @@ class H(BaseHTTPRequestHandler):
         return self._send(404, {})
 
     def do_POST(self):
+        if self.path in ("/hud/systems/power", "/hud/systems/probe", "/hud/systems/name", "/hud/systems/guard", "/hud/home"):
+            u = self._user()
+            if not u or u.get("role") != "admin":
+                log("REFUSED %s (not signed in as admin)" % self.path)
+                return self._send(403, {"ok": False, "message": "Only the owner (admin) can do that."})
+            try:
+                body = self._body()
+            except Exception:
+                return self._send(400, {"ok": False, "message": "bad request"})
+            if self.path == "/hud/home":                      # the house on the network map: detect, or save the owner's choice
+                try:
+                    res = home.handle(body)
+                except Exception as e:
+                    return self._send(502, {"ok": False, "message": "Couldn't look that up: %s" % str(e)[:200]})
+                log("HOME %s by %s (%s)" % (body.get("action"), u.get("name"), res.get("message", "")))
+                return self._send(200, res)
+            if self.path.endswith("/guard"):
+                fwd = {"action": str(body.get("action", ""))[:14], "ip": str(body.get("ip", ""))[:45],
+                       "name": str(body.get("name", ""))[:24], "who": u.get("name") or "owner"}
+            else:
+                fwd = {k: str(body.get(k, ""))[:60] for k in ("key", "action", "confirm", "mac", "label")}
+                fwd["who"] = u.get("name") or "owner"
+            try:
+                res = hub(self.path[len("/hud"):], fwd)
+            except Exception as e:
+                return self._send(503, {"ok": False, "message": "Hub unavailable: %s" % e})
+            return self._send(200, res)
         if self.path in ("/hud/systems/approve", "/hud/systems/reject", "/hud/systems/rescan", "/hud/setup"):
             u = self._user()
             if not u or u.get("role") != "admin":
@@ -599,4 +785,5 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     brain.render()
+    fastlane.warm()
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

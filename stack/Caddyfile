@@ -13,6 +13,13 @@
 }
 
 (routes) {
+	# The guardian reads who knocks at the front door (bad paths, scanners) from this log; nothing is stored on disk
+	log {
+		output net core:5140 {
+			soft_start
+		}
+		format json
+	}
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
@@ -26,6 +33,8 @@
 	handle /hud/* {
 		reverse_proxy core:8765
 	}
+	# Optional parts switched on by the installer (for example Ears: caddy-extra/ears.caddy)
+	import /etc/caddy/extra/*.caddy
 	# Hands: your computers enrol (you approve) and connect here
 	handle /hands/* {
 		reverse_proxy core:8789

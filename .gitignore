@@ -20,3 +20,4 @@ apps/ios/*.xcodeproj/
 *.apk
 *.aab
 .DS_Store
+stack/caddy-extra/*.caddy
