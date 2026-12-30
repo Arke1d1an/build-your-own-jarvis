@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     SharedPreferences prefs;
     PermissionRequest pendingPerm;
     ValueCallback<Uri[]> fileCallback;
+    Guide guide;      // 3.0: nearest shelter / hospital, offline (GPS + saved list)
 
     String assistantUrl() { return prefs.getString("url", ""); }
 
@@ -73,9 +74,11 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         s.setSupportMultipleWindows(false);
-        s.setUserAgentString(s.getUserAgentString() + " BYOJApp/1.0 (Android)");
+        s.setUserAgentString(s.getUserAgentString() + " BYOJApp/3.0 (Android)");
         CookieManager.getInstance().setAcceptCookie(true);
         web.addJavascriptInterface(new StartBridge(), "AssistantApp");
+        guide = new Guide(this, web, this::assistantUrl, () -> { if (assistantUrl().isEmpty()) showStart(""); else web.loadUrl(assistantUrl()); });
+        web.addJavascriptInterface(guide, "NearestHelp");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -88,6 +91,8 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
+                if (url != null && url.startsWith(Guide.PAGE)) guide.start(); else guide.stop();
+                if (isAssistant(url)) guide.maybeRefresh();      // keep the offline list fresh while online
                 // On a phone the HUD starts as its small round head (tap it to expand).
                 if (isAssistant(url)) v.evaluateJavascript("try{if(!localStorage.getItem('jarvisHud.v1'))"
                         + "localStorage.setItem('jarvisHud.v1',JSON.stringify({min:true,face:false}))}catch(e){}", null);
@@ -129,10 +134,15 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (saved != null) web.restoreState(saved);
+        if (wantsGuide(getIntent())) guide.open();
+        else if (saved != null) web.restoreState(saved);
         else if (assistantUrl().isEmpty()) showStart("");
         else web.loadUrl(assistantUrl());
     }
+
+    static boolean wantsGuide(Intent i) { return i != null && i.getData() != null && "byoj".equals(i.getData().getScheme()) && "guide".equals(i.getData().getHost()); }
+
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (wantsGuide(i)) guide.open(); }
 
     boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
 
@@ -171,6 +181,14 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        @JavascriptInterface public void guide() { if (fromStart()) web.post(() -> guide.open()); }
+
+        /** Look for assistants on this network; the answer comes back to the page as found([...]). */
+        @JavascriptInterface public void discover() {
+            if (!fromStart()) return;
+            new Thread(() -> { String r = Discover.find(MainActivity.this); web.post(() -> web.evaluateJavascript("window.found&&found(" + r + ")", null)); }).start();
+        }
+
         @JavascriptInterface public void openCaHelp() {
             if (!fromStart() || assistantUrl().isEmpty()) return;
             web.post(() -> openOutside(Uri.parse(assistantUrl() + "/hands/ca.pem")));
@@ -179,6 +197,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == Guide.REQ_LOCATION) { guide.onPermission(); return; }
         if (code != REQ_PERMS || pendingPerm == null) return;
         List<String> ok = new ArrayList<>();
         for (String r : pendingPerm.getResources()) {
@@ -204,6 +223,6 @@ public class MainActivity extends Activity {
         if (web.canGoBack()) web.goBack(); else super.onBackPressed();
     }
 
-    @Override protected void onResume() { super.onResume(); web.onResume(); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }
-    @Override protected void onPause() { web.onPause(); getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); web.onResume(); if (String.valueOf(web.getUrl()).startsWith(Guide.PAGE)) guide.start(); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }
+    @Override protected void onPause() { guide.stop(); web.onPause(); getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onPause(); }
 }

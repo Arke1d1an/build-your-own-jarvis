@@ -1,0 +1,19 @@
+# Added by the Jarvis ISO (imported into the main routes)
+# World Watch globe: page at /hud/world/map, feeds at /hud/world/*
+redir /world /hud/world/map
+handle /hud/world/* {
+	reverse_proxy worldwatch:8790 {
+		flush_interval -1
+	}
+}
+# Trading room (paper money only)
+redir /room /room/
+handle /room/* {
+	reverse_proxy tradingroom:8791
+}
+# App downloads + start page
+redir /get /get/
+handle_path /get/* {
+	root * /etc/caddy/extra/get
+	file_server
+}

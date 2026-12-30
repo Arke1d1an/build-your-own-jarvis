@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trading room</title>
+<style>
+body{margin:0;background:radial-gradient(circle at 30% -10%,#0f2a33,#04070a 65%);color:#d8f3ff;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:22px}
+h1{font-weight:300;letter-spacing:.25em;text-transform:uppercase;color:#6fe3ff;margin:0}
+.paper{display:inline-block;margin-top:6px;padding:3px 10px;border:1px solid #ffb347;color:#ffb347;border-radius:20px;font-size:12px;letter-spacing:.1em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:18px 0}
+.card{border:1px solid #1d4a5c;border-radius:12px;padding:14px;background:#08141bcc}
+.role{font-size:11px;letter-spacing:.15em;color:#6b8c99;text-transform:uppercase}.name{font-size:20px;color:#fff}
+.big{font-size:26px;color:#fff}.dim{color:#7f9bb0;font-size:13px}.up{color:#3dffb0}.dn{color:#ff6a6a}
+#log div{padding:6px 0;border-bottom:1px solid #102833;font-size:14px}#log b{color:#6fe3ff}
+button,input{font:inherit;background:#0b2230;color:#d8f3ff;border:1px solid #1d4a5c;border-radius:8px;padding:7px 10px}
+button{cursor:pointer}button:hover{background:#12384d}
+</style>
+<main>
+<h1 id="room">Trading room</h1><span class="paper">PAPER MONEY ONLY · NO REAL ORDERS</span>
+<div class="grid" id="crew"></div>
+<div class="grid">
+ <div class="card"><div class="role">Market</div><div class="big" id="px">…</div><div class="dim" id="sig"></div></div>
+ <div class="card"><div class="role">Paper account</div><div class="big" id="eq">…</div><div class="dim" id="pos"></div></div>
+ <div class="card"><div class="role">Rename the crew</div>
+  <input id="movie" placeholder="a movie, e.g. a space film" style="width:60%"> <button id="sug">Suggest names</button>
+  <div class="dim" id="sugOut" style="margin-top:6px"></div></div>
+</div>
+<div class="card"><div class="role">Crew chatter</div><div id="log"></div></div>
+<p class="dim">Strategy: EMA 20/50 crossover with RSI 14 on closed 15-minute bars; fills at the next bar's open with fees and slippage.
+This is a learning tool, not financial advice. Real trading is not part of this build.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id), esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let last = null;
+async function load() {
+  const d = await (await fetch("api/state", { cache: "no-store" })).json(); last = d;
+  $("room").textContent = d.room; document.title = d.room;
+  $("crew").innerHTML = d.crew.map(m => `<div class="card"><div class="role">${esc(m.role)}</div><div class="name">${esc(m.name)}</div></div>`).join("");
+  const s = d.state || {};
+  $("px").textContent = s.price ? `${d.market} ${(+s.price).toLocaleString()}` : "waiting for data";
+  $("sig").textContent = s.signal ? `EMA20 ${s.signal.ema20} · EMA50 ${s.signal.ema50} · RSI ${s.signal.rsi}` : "";
+  const eq = s.equity ?? d.start, ch = eq - d.start;
+  $("eq").innerHTML = `$${(+eq).toLocaleString()} <span class="${ch >= 0 ? "up" : "dn"}" style="font-size:15px">${ch >= 0 ? "+" : ""}${ch.toFixed(2)}</span>`;
+  $("pos").textContent = s.qty > 0 ? `holding ${(+s.qty).toFixed(6)} since ${(+s.entry).toFixed(2)}` : "no open position";
+  $("log").innerHTML = (s.log || []).slice(0, 30).map(l => `<div><b>${esc(l.who)}</b> <span class="dim">${esc(l.role)} · ${new Date(l.t * 1000).toLocaleTimeString()}</span><br>${esc(l.msg)}</div>`).join("") || `<div class="dim">The crew starts talking within a minute.</div>`;
+}
+$("sug").onclick = async () => {
+  $("sugOut").textContent = "thinking…";
+  const r = await (await fetch("api/suggest", { method: "POST", body: JSON.stringify({ movie: $("movie").value, n: last ? last.crew.length : 4 }) })).json();
+  $("sugOut").innerHTML = `${esc(r.room)}: ${r.crew.map(esc).join(", ")} <small>(${esc(r.by)})</small> <button id="use">Use these</button>`;
+  $("use").onclick = async () => { await fetch("api/names", { method: "POST", body: JSON.stringify(r) }); $("sugOut").textContent = "saved"; load(); };
+};
+load(); setInterval(load, 15000);
+</script></html>

@@ -1,0 +1,38 @@
+#!/bin/bash
+# jarvis-gpu status          what was found and which backend the local AI uses
+# jarvis-gpu mode <backend>  cuda | rocm | vulkan | cpu | auto   (vulkan = every card, any vendor, together)
+# jarvis-gpu redetect        look again (after adding or swapping a card)
+set -euo pipefail
+ETC=/etc/jarvis; G=$ETC/gpu.env; D=/opt/jarvis-installer
+[ -f $G ] || bash $D/gpu/detect.sh >/dev/null
+. $G
+want=$(cat $ETC/llm-backend 2>/dev/null || echo "$LLM_BACKEND")
+case "${1:-status}" in
+  status)
+    echo "profile: $GPU_PROFILE   backend: $want   (detected default: $LLM_BACKEND${MIXED_PRIMARY:+, fastest single card: $MIXED_PRIMARY})"
+    tr '|' '\n' <<< "$GPU_LIST" | sed 's/^/  /'
+    [ -n "$NV_UNLOCK_SLOTS" ] && echo "  RTX tensor-rate unlock for: $NV_UNLOCK_SLOTS  (on by default; undo: jarvis-gpu-unlock remove)"
+    command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name,driver_version,temperature.gpu --format=csv,noheader || true
+    command -v vulkaninfo >/dev/null && vulkaninfo --summary 2>/dev/null | grep -E 'deviceName' || true ;;
+  mode)
+    m=${2:?cuda|rocm|vulkan|cpu|auto}; [ "$m" = auto ] && m=$LLM_BACKEND
+    [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+    echo "$m" > $ETC/llm-backend
+    # native Ollama (personal edition)
+    if systemctl list-unit-files ollama.service >/dev/null 2>&1; then
+      mkdir -p /etc/systemd/system/ollama.service.d
+      { echo "[Service]"
+        case $m in
+          vulkan) echo 'Environment="OLLAMA_VULKAN=1"' ;;
+          cpu)    printf '%s\n' 'Environment="OLLAMA_LLM_LIBRARY=cpu"' 'Environment="CUDA_VISIBLE_DEVICES=-1"' 'Environment="HIP_VISIBLE_DEVICES=-1"' ;;
+          cuda)   echo 'Environment="HIP_VISIBLE_DEVICES=-1"' ;;
+          rocm)   echo 'Environment="CUDA_VISIBLE_DEVICES=-1"' ;;
+        esac; } > /etc/systemd/system/ollama.service.d/jarvis-gpu.conf
+      systemctl daemon-reload; systemctl restart ollama || true
+    fi
+    # containerised Ollama (public edition): re-render the GPU override and restart the stack
+    [ -f $D/edition/gpu-override.sh ] && bash $D/edition/gpu-override.sh "$m" || true
+    echo "local AI backend: $m" ;;
+  redetect) [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"; bash $D/gpu/detect.sh ;;
+  *) sed -n '2,4p' "$0"; exit 1 ;;
+esac

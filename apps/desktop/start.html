@@ -22,6 +22,8 @@
   <div class="why" id="why"></div>
   <input id="url" spellcheck="false" placeholder="https://jarvis.your-tailnet.ts.net">
   <div><a class="b" id="go">CONNECT</a><a class="b hide" id="retry" href="byoj://retry">RETRY</a><a class="b hide" id="trust" href="byoj://trust">TRUST ITS CERTIFICATE</a></div>
+  <div><a class="b" id="find" href="byoj://discover">FIND ON MY NETWORK</a></div>
+  <div id="found"></div>
 </main><footer>Build Your Own Jarvis</footer>
 <script>
   const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
@@ -29,16 +31,24 @@
   $('url').value = url;
   const go = () => { location.href = 'byoj://set?url=' + encodeURIComponent($('url').value); };
   $('go').onclick = go; $('url').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-  if (url && reason !== 'change') {
+  if (url && reason !== 'change' && reason !== 'found') {
     $('title').textContent = "Can't reach your assistant";
     $('lead').textContent = 'Check it is running (jarvisctl status). Away from home? Turn on Tailscale on this computer.';
     $('retry').classList.remove('hide');
+  }
+  $('find').onclick = () => { $('find').textContent = 'SEARCHING…'; };
+  if (reason === 'found') {
+    let list = []; try { list = JSON.parse(q.get('found') || '[]'); } catch {}
+    const e = s => String(s).replace(/[<>&"']/g, '');
+    $('found').innerHTML = list.length ? '<p>Found on this network - click one:</p>' + list.map(a =>
+      `<a class="b" href="byoj://pick?url=${encodeURIComponent(a.url)}&ca=${encodeURIComponent(a.ca)}">${e(a.name)} · ${e(a.url)}</a>`).join('<br>')
+      : '<p class="why">None found. This computer must be on the same network as your assistant (version 3.0 or newer).</p>';
   }
   if (reason === 'cert') {
     $('why').textContent = "This computer doesn't trust the assistant's certificate yet (a home-network address uses the assistant's " +
       'own). Click Trust its certificate and compare the fingerprint with "jarvisctl ca" on the server - or use your Tailscale address.';
     $('trust').classList.remove('hide');
   } else if (reason === 'bad-url') $('why').textContent = "That doesn't look like an https:// address.";
-  else if (reason && reason !== 'change') $('why').textContent = 'Details: ' + reason;
+  else if (reason && reason !== 'change' && reason !== 'found') $('why').textContent = 'Details: ' + reason;
 </script>
 </body></html>

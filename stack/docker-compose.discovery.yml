@@ -1,0 +1,20 @@
+# Lets the phone and desktop apps find this assistant on the home network (udp/47474): useful when the server
+# has no screen. Linux Docker Engine only (it needs the host's own network). Off: DISCOVERY=0 in stack/.env.
+# Using a firewall (ufw)? Allow it from your home network: sudo ufw allow from 192.168.0.0/16 to any port 47474 proto udp
+services:
+  discovery:
+    restart: unless-stopped
+    image: byoj-core:local
+    pull_policy: never              # built locally with the core service, never downloaded
+    network_mode: host
+    user: "1000:1000"
+    environment:
+      JARVIS_NAME: ${JARVIS_NAME:-Assistant}
+      JARVIS_PUBLIC_URL: ${JARVIS_PUBLIC_URL:-}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
+      JARVIS_VERSION: "3.0.0"
+    command: ["python3", "/app/app/discovery.py"]
+    healthcheck:
+      disable: true                 # the core image checks its web port; this helper has none
+    volumes:
+      - caddy-data:/caddy-data:ro

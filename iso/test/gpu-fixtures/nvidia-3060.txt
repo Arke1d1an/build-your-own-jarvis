@@ -1,0 +1,2 @@
+0000:00:00.0 Host bridge [0600]: Intel Corporation Device [8086:a700] (rev 01)
+0000:01:00.0 VGA compatible controller [0300]: NVIDIA Corporation GA106 [GeForce RTX 3060 Lite Hash Rate] [10de:2504] (rev a1)

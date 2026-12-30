@@ -50,6 +50,21 @@ The installer checks your hardware first and then asks where the assistant shoul
 | **2. A Linux server on your network** | an always-on assistant. The installer looks for SSH servers for you |
 | **3. A new VM on your Proxmox host** *(beta)* | homelabs: it creates an Ubuntu VM and installs everything into it |
 
+### From a USB stick (new in 3.0)
+
+No computer to spare an install on? Build the **installer ISO** in [`iso/`](iso/README.md), write it to a USB stick and
+boot from it. You pick the disk, make your account, and on first start a short wizard asks for your AI's name, its
+voice (two original voices: *Aoife*, warm female, and *Rowan*, calm male), your trading room and its agents, and any
+paid helpers you want next to the local AI (Claude, Grok, Perplexity, OpenAI, Gemini: your own keys, all optional).
+It finds your graphics cards (NVIDIA, AMD, Intel Arc, or a mix of them), installs the right drivers, and on a GeForce
+RTX 20/30/40 switches on the faster AI-rate unlock by itself (undo: `sudo jarvis-gpu-unlock remove`). When it is done
+the screen shows an address; its `/get/` page has Download buttons for the Windows, Mac and Linux apps.
+Keeping Windows? The stick's `windows` folder installs the same thing inside WSL2.
+Tip: at the disk step tick **"Encrypt the LVM group with LUKS"** so the whole disk is encrypted (see
+[SECURITY.md](SECURITY.md#make-it-as-strong-as-it-can-be-5-minutes)). Running it with no screen? The phone and desktop
+apps have **Find on my network**, and the Android app has **Nearest help**: the closest shelter or hospital by GPS,
+even with no internet.
+
 ### Linux or Mac
 
 ```sh

@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Emergency card</title><meta name="theme-color" content="#05090f">
+<style>
+  :root{--bg:#05090f;--p:rgba(10,20,30,.92);--line:rgba(79,216,255,.25);--cyan:#4fd8ff;--dim:#7f9bb0;--red:#ff5a5a;--green:#53f29a;--amber:#ffb347}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:#e6f6ff;font:14px/1.45 ui-monospace,"Cascadia Mono",Consolas,monospace;padding:env(safe-area-inset-top) 0 40px}
+  header{position:sticky;top:0;z-index:5;background:#05090fee;border-bottom:1px solid var(--line);padding:10px 14px;display:flex;align-items:center;gap:10px}
+  header h1{margin:0;font-size:15px;letter-spacing:.2em;color:var(--red);flex:1} header a{color:var(--cyan);text-decoration:none}
+  #net{font-size:11px;padding:2px 6px;border:1px solid var(--line)} #net.off{color:var(--amber);border-color:var(--amber)}
+  main{padding:12px 14px;max-width:820px;margin:auto} h2{font-size:12px;letter-spacing:.2em;color:var(--cyan);margin:20px 0 8px;font-weight:600}
+  .card{background:var(--p);border:1px solid var(--line);padding:10px 12px;margin:6px 0}
+  .nums{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}
+  .nums a{display:block;background:var(--p);border:1px solid var(--line);padding:9px 10px;color:#fff;text-decoration:none}
+  .nums a b{display:block;font-size:17px;color:var(--cyan)} .nums a.big{border-color:var(--red)} .nums a.big b{color:var(--red);font-size:26px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px} .chips button,button{font:inherit;color:var(--cyan);background:transparent;border:1px solid var(--line);padding:6px 9px;cursor:pointer}
+  .chips button.on{background:rgba(79,216,255,.18);color:#fff}
+  .pl{display:flex;gap:10px;align-items:center;padding:8px 6px;border-bottom:1px solid rgba(79,216,255,.1)} .pl .ar{font-size:22px;width:30px;text-align:center;color:var(--green);transition:transform .3s}
+  .pl .tx{flex:1;min-width:0} .pl small{display:block;color:var(--dim)} .pl a{color:var(--cyan);white-space:nowrap}
+  #map{width:100%;height:360px;background:#0a1520;border:1px solid var(--line);touch-action:none;display:block}
+  .mapbar{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap} select{font:inherit;background:#0a1520;color:#fff;border:1px solid var(--line);padding:6px;max-width:100%}
+  .legend div{display:flex;gap:8px;align-items:flex-start;margin:3px 0;font-size:12.5px} .legend i{width:14px;height:14px;border-radius:50%;flex:none;margin-top:2px;border:2px solid}
+  details{background:var(--p);border:1px solid var(--line);margin:6px 0;padding:0 12px} summary{cursor:pointer;padding:10px 0;color:#fff;font-weight:600}
+  details ol,details ul{margin:0 0 10px;padding-left:20px} details li{margin:3px 0}
+  .warn{border-color:var(--amber)!important} .sub{color:var(--dim);font-size:12px}
+  label.ck{display:block;padding:3px 0} .alert{border-left:3px solid var(--amber);padding-left:8px;margin:6px 0}
+</style></head><body>
+<header><a href="/hud/world/map" id="back">← GLOBE</a><h1>🆘 EMERGENCY</h1><span id="net">ONLINE</span></header>
+<main>
+  <div class="nums">
+    <a class="big" href="tel:911"><b>911</b>Police · Fire · Medical (you can also text 911)</a>
+    <a href="tel:18002221222"><b>1-800-222-1222</b>Poison Control</a>
+    <a href="tel:988"><b>988</b>Suicide &amp; crisis line (call/text)</a>
+    <a href="tel:211"><b>211</b>211 (US/Canada) · shelters, food, disaster help</a>
+    <a href="tel:18007332767"><b>1-800-733-2767</b>American Red Cross</a>
+  </div>
+  <div class="card sub" id="locLine">Finding your location…</div>
+
+  <h2>⚠ ALERTS &amp; WEATHER WHERE YOU ARE</h2><div class="card" id="wx">Loading…</div>
+
+  <h2>🧭 NEAREST HELP</h2>
+  <div class="chips" id="chips"></div><div class="card" id="list">Loading…</div>
+  <div class="sub">Arrows point the way (turn the phone flat to use its compass). Distances are straight-line. "Go" opens walking directions in Google Maps — to have those without internet too, download your area in Google Maps (Offline maps) or install <b>Organic Maps</b> (free, fully offline).</div>
+
+  <h2>🗺 MAP · SAVED FOR OFFLINE AROUND YOU</h2>
+  <div class="mapbar"><button id="zin">＋</button><button id="zout">－</button><button id="me">◎ ME</button>
+    <select id="threat" style="display:none"><option value="">Danger zones: none</option></select><span class="sub" id="tapHint"></span></div>
+  <canvas id="map"></canvas><div class="sub">Map © OpenStreetMap contributors · the area around you is kept on this phone.</div>
+  <div class="card legend" id="zoneLegend" style="display:none"></div>
+
+  <h2>📋 WHAT TO DO</h2><div id="guides"></div>
+  <h2>🎒 GO-BAG CHECKLIST</h2><div class="card" id="bag"></div>
+  <p class="sub">Guidance summarised from Ready.gov, FEMA, and the CDC. Distances are approximate and for planning only. When officials give instructions, follow them.</p>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), API = "/hud/world";
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const R = Math.PI / 180;
+const dist = (a, b) => { const x = Math.sin((b.lat - a.lat) * R / 2) ** 2 + Math.cos(a.lat * R) * Math.cos(b.lat * R) * Math.sin((b.lon - a.lon) * R / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
+const brg = (a, b) => (Math.atan2(Math.sin((b.lon - a.lon) * R) * Math.cos(b.lat * R), Math.cos(a.lat * R) * Math.sin(b.lat * R) - Math.sin(a.lat * R) * Math.cos(b.lat * R) * Math.cos((b.lon - a.lon) * R)) / R + 360) % 360;
+const far = km => km < 1 ? Math.round(km * 3281 / 10) * 10 + " ft" : (km * 0.6214).toFixed(1) + " mi";
+const cmp = d => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(d / 45) % 8];
+const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+if (window.parent !== window) $("back").href = "/hud/world/map?inapp=1";
+if (location.protocol === "file:") {   // the copy built into the phone app, opened from its "can't reach Jarvis" screen
+  $("back").textContent = "← RETRY"; $("back").href = "#"; $("back").onclick = e => { e.preventDefault(); window.JarvisApp && JarvisApp.retry(); };
+}
+
+// ---------------- connection + offline copy
+if ("serviceWorker" in navigator) navigator.serviceWorker.register(API + "/sw.js", { scope: API + "/" }).catch(() => {});
+const netLine = () => { const n = $("net"); n.textContent = navigator.onLine ? "ONLINE" : "OFFLINE · saved copy"; n.className = navigator.onLine ? "" : "off"; };
+addEventListener("online", netLine); addEventListener("offline", netLine); netLine();
+async function getJ(path, key) {
+  try { const r = await fetch(API + path, { cache: "no-store" }); if (!r.ok) throw 0; const d = await r.json(); store(key, { t: Date.now(), d }); return [d, false]; }
+  catch { const s = load(key); return s ? [s.d, s.t] : [null, false]; }
+}
+
+// ---------------- where am I
+const me = Object.assign(/*HOME*/{ lat: 0, lon: 0, name: "home" }/*END*/, { fix: false }, load("wwMe") || {});
+let heading = null;
+function locLine() { $("locLine").innerHTML = me.fix ? `📍 You: ${me.lat.toFixed(4)}, ${me.lon.toFixed(4)}${me.acc ? " (±" + Math.round(me.acc) + " m)" : ""} · GPS works without internet`
+  : `📍 Location not shared yet — using ${me.t ? "your last known spot" : esc(me.name || "home")}. Allow location for exact distances.`; }
+locLine();
+if (navigator.geolocation) navigator.geolocation.watchPosition(p => {
+  const moved = !me.fix || dist(me, { lat: p.coords.latitude, lon: p.coords.longitude }) > 1;
+  Object.assign(me, { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, fix: true, t: Date.now() }); store("wwMe", me);
+  locLine(); renderList(); drawMap(); if (moved) { loadAll(); keepTiles(); }
+}, () => locLine(), { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 });
+addEventListener("deviceorientationabsolute", e => { if (e.alpha != null) { heading = 360 - e.alpha; renderArrows(); } });
+addEventListener("deviceorientation", e => { if (e.webkitCompassHeading != null) { heading = e.webkitCompassHeading; renderArrows(); } });
+
+// ---------------- weather & alerts
+const SEV = { Extreme: "#ff1f1f", Severe: "#ff5a36", Moderate: "#ffb347", Minor: "#ffe66d" };
+async function loadWx() {
+  const [w, old] = await getJ(`/weather?lat=${me.lat.toFixed(2)}&lon=${me.lon.toFixed(2)}`, "wwWxCard");
+  if (!w) { $("wx").textContent = "No weather saved yet (connect once to save it)."; return; }
+  $("wx").innerHTML = (old ? `<div class="sub" style="color:var(--amber)">Saved copy from ${new Date(old).toLocaleString()}</div>` : "") +
+    (w.alerts.length ? w.alerts.map(a => `<div class="alert" style="border-color:${SEV[a.severity] || "#ffb347"}"><b style="color:${SEV[a.severity] || "#ffb347"}">⚠ ${esc(a.event)}</b><br>${esc(a.headline || "")}
+      ${a.instruction ? `<details style="border:0;padding:0;background:none"><summary style="font-weight:400;color:var(--cyan)">What to do</summary><div style="white-space:pre-wrap">${esc(a.instruction)}</div></details>` : ""}</div>`).join("")
+      : `<div style="color:var(--green)">✓ No weather alerts for ${esc(w.place || "here")}</div>`) +
+    (w.now ? `<div style="margin-top:6px">Now: <b>${w.now.tempF ?? "–"}°F</b> ${esc(w.now.desc || "")} · wind ${w.now.windMph ?? "–"} mph</div>` : "") +
+    (w.periods && w.periods[0] ? `<div class="sub">${esc(w.periods[0].name)}: ${esc(w.periods[0].detailedForecast)}</div>` : "");
+}
+
+// ---------------- nearest help
+const PL = { open: ["⛺", "OPEN shelter", "#00ff66"], hospital: ["🏥", "Hospital", "#ff4d6d"], fire: ["🚒", "Fire station", "#ff7b00"], police: ["🚓", "Police", "#4d8dff"],
+  assembly: ["🟢", "Assembly point", "#3dff8a"], community: ["🏛", "Community centre", "#a0c4ff"], clinic: ["🩺", "Clinic", "#ff8fa3"], shelter: ["🛏", "Social shelter", "#c77dff"] };
+const FILT = [["help", "Hospitals & shelters", ["open", "hospital", "community", "assembly"]], ["hospital", "🏥 ER", ["hospital"]], ["fire", "🚒 Fire", ["fire"]],
+  ["police", "🚓 Police", ["police"]], ["community", "🏛 Shelter sites", ["open", "community", "shelter"]], ["assembly", "🟢 Assembly", ["assembly"]], ["all", "All", Object.keys(PL)]];
+let places = [], filt = "help", placesOld = false;
+$("chips").innerHTML = FILT.map(f => `<button data-f="${f[0]}">${f[1]}</button>`).join("");
+$("chips").onclick = e => { const b = e.target.closest("button"); if (b) { filt = b.dataset.f; renderList(); } };
+async function loadPlaces() {
+  const [d, old] = await getJ(`/emergency/places?lat=${me.lat.toFixed(1)}&lon=${me.lon.toFixed(1)}`, "wwPlacesCard");
+  places = (d || []).filter(p => p.lat != null && PL[p.k]); placesOld = old; renderList(); drawMap();
+}
+function renderList() {
+  document.querySelectorAll("#chips button").forEach(b => b.classList.toggle("on", b.dataset.f === filt));
+  const kinds = FILT.find(f => f[0] === filt)[2];
+  const L = places.filter(p => kinds.includes(p.k)).map(p => [dist(me, p), p]).sort((a, b) => (b[1].k === "open") - (a[1].k === "open") || a[0] - b[0]).slice(0, 12);
+  $("list").innerHTML = (placesOld ? `<div class="sub" style="color:var(--amber)">Saved list from ${new Date(placesOld).toLocaleDateString()}</div>` : "") +
+    (L.map(([d, p]) => `<div class="pl"><div class="ar" data-b="${brg(me, p)}">➤</div><div class="tx"><b>${PL[p.k][0]} ${esc(p.n)}</b>
+      <small>${far(d)} ${cmp(brg(me, p))} · ${esc(PL[p.k][1])}${p.a ? " · " + esc(p.a) : ""}${p.info ? " · " + esc(p.info) : ""}</small></div>
+      ${p.ph ? `<a href="tel:${esc(p.ph)}">📞</a>` : ""}<a href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=walking" target="_blank" rel="noopener">GO ›</a></div>`).join("")
+    || "Nothing saved yet — connect once so the list can be kept for offline use.");
+  renderArrows();
+}
+function renderArrows() { document.querySelectorAll(".ar[data-b]").forEach(a => a.style.transform = `rotate(${(+a.dataset.b - (heading || 0) - 90 + 720) % 360}deg)`); }
+
+// ---------------- offline map (OpenStreetMap tiles kept in the phone's cache)
+const cv = $("map"), ctx = cv.getContext("2d"), tiles = new Map();
+let Z = 14, C = { lat: me.lat, lon: me.lon }, zone = null, zoneAt = null;
+const W2 = (lat, lon, z) => { const n = 256 * 2 ** z; return [(lon + 180) / 360 * n, (1 - Math.log(Math.tan(lat * R) + 1 / Math.cos(lat * R)) / Math.PI) / 2 * n]; };
+const L2 = (x, y, z) => { const n = 256 * 2 ** z; return { lon: x / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / R }; };
+function tile(z, x, y) {
+  const k = z + "/" + x + "/" + y; let t = tiles.get(k);
+  if (!t) { t = new Image(); t.onload = drawMap; t.src = `https://tile.openstreetmap.org/${k}.png`; tiles.set(k, t); if (tiles.size > 400) tiles.delete(tiles.keys().next().value); }
+  return t.complete && t.naturalWidth ? t : null;
+}
+function drawMap() {
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#0a1520"; ctx.fillRect(0, 0, w, h);
+  const [cx, cy] = W2(C.lat, C.lon, Z), ox = cx - w / 2, oy = cy - h / 2, n = 2 ** Z;
+  ctx.filter = "invert(1) hue-rotate(180deg) brightness(.8) contrast(1.05)";
+  for (let x = Math.floor(ox / 256); x <= Math.floor((ox + w) / 256); x++) for (let y = Math.floor(oy / 256); y <= Math.floor((oy + h) / 256); y++) {
+    if (y < 0 || y >= n) continue; const t = tile(Z, ((x % n) + n) % n, y); if (t) ctx.drawImage(t, x * 256 - ox, y * 256 - oy);
+  }
+  ctx.filter = "none";
+  const P = (lat, lon) => { const [x, y] = W2(lat, lon, Z); return [x - ox, y - oy]; };
+  const mpp = 156543.03 * Math.cos(C.lat * R) / 2 ** Z;   // metres per pixel
+  if (zone && zoneAt) {
+    const [zx, zy] = P(zoneAt.lat, zoneAt.lon);
+    for (const r of [...zone.r].reverse()) { ctx.beginPath(); ctx.arc(zx, zy, r.m / mpp, 0, 7); ctx.fillStyle = r.c + "33"; ctx.fill(); ctx.strokeStyle = r.c; ctx.lineWidth = 2; ctx.stroke(); }
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(zx, zy, 4, 0, 7); ctx.fill();
+  }
+  ctx.font = "15px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const p of places) { const [x, y] = P(p.lat, p.lon); if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+    if (Z >= 13 || p.k === "open" || p.k === "hospital") ctx.fillText(PL[p.k][0], x, y); }
+  const [mx, my] = P(me.lat, me.lon);
+  ctx.beginPath(); ctx.arc(mx, my, 8, 0, 7); ctx.fillStyle = "#4cc9f0"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+  // scale bar
+  const m = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000].find(v => v / mpp > 70) || 50000;
+  ctx.fillStyle = "#fff"; ctx.fillRect(10, h - 14, m / mpp, 3); ctx.textAlign = "left"; ctx.font = "11px monospace"; ctx.fillText(m >= 1000 ? (m / 1609).toFixed(1) + " mi" : Math.round(m * 3.281) + " ft", 10, h - 24);
+}
+function keepTiles() {   // keep the streets around you on the phone: a 3x3 block at each zoom (about 45 small images, once per place)
+  const key = me.lat.toFixed(2) + "," + me.lon.toFixed(2); if (load("wwTilesAt") === key) return;
+  for (let z = 11; z <= 15; z++) { const [x, y] = W2(me.lat, me.lon, z).map(v => Math.floor(v / 256));
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) fetch(`https://tile.openstreetmap.org/${z}/${x + dx}/${y + dy}.png`, { mode: "no-cors" }).catch(() => {}); }
+  store("wwTilesAt", key);
+}
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, 0]; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag[2] += Math.abs(dx) + Math.abs(dy);
+  const [cx, cy] = W2(C.lat, C.lon, Z); C = L2(cx - dx, cy - dy, Z); drag[0] = e.clientX; drag[1] = e.clientY; drawMap(); });
+cv.addEventListener("pointerup", e => { if (drag && drag[2] < 6 && zone) { const r = cv.getBoundingClientRect(), [cx, cy] = W2(C.lat, C.lon, Z);
+  zoneAt = L2(cx - cv.clientWidth / 2 + e.clientX - r.left, cy - cv.clientHeight / 2 + e.clientY - r.top, Z); drawMap(); zoneLegend(); } drag = null; });
+cv.addEventListener("wheel", e => { e.preventDefault(); Z = Math.max(9, Math.min(17, Z + (e.deltaY < 0 ? 1 : -1))); drawMap(); }, { passive: false });
+$("zin").onclick = () => { Z = Math.min(17, Z + 1); drawMap(); }; $("zout").onclick = () => { Z = Math.max(9, Z - 1); drawMap(); };
+$("me").onclick = () => { C = { lat: me.lat, lon: me.lon }; drawMap(); };
+addEventListener("resize", drawMap);
+
+// ---------------- danger zones (approximate; for planning where to go, not exact)
+const ft = f => f * 0.3048, mi = m => m * 1609.34, kt = (y, a, b) => a * Math.pow(y, b) * 1000;
+const ZONES = [];   // public edition: no danger-zone charts
+$("threat").innerHTML += [...new Set(ZONES.map(z => z.g))].map(g => `<optgroup label="${esc(g)}">` + ZONES.map((z, i) => z.g === g ? `<option value="${i}">${esc(z.n)}</option>` : "").join("") + "</optgroup>").join("");
+$("threat").onchange = e => { zone = ZONES[+e.target.value] || null; zoneAt = zoneAt || { lat: me.lat, lon: me.lon }; if (zone) { Z = zone.z; C = { ...zoneAt }; }
+  $("tapHint").textContent = zone ? "tap the map to move the centre" : ""; drawMap(); zoneLegend(); };
+function zoneLegend() {
+  const el = $("zoneLegend"); if (!zone) { el.style.display = "none"; return; }
+  const d = dist(me, zoneAt) * 1000, inside = zone.r.filter(r => d < r.m);
+  el.style.display = "block";
+  el.innerHTML = `<b>${esc(zone.n)}</b> · you are ${far(d / 1000)} from the centre${inside.length ? ` — <b style="color:${inside[0].c}">you'd be in: ${esc(inside[0].t)}</b>` : " — outside all rings"}` +
+    zone.r.map(r => `<div><i style="border-color:${r.c};background:${r.c}33"></i><span><b>${far(r.m / 1000)}</b> · ${esc(r.t)}</span></div>`).join("") +
+    `<div class="sub">${/Nuclear/.test(zone.g) ? "Fallout drifts downwind for many miles: get inside a brick/concrete building, go to the basement or middle floors, and stay 24 hours unless told otherwise." : "Move away fast, crosswise and upwind; put solid buildings between you and the threat; stay away from glass."}</div>`;
+}
+
+// ---------------- guides
+const G = [
+  ["🌋 Earthquake", ["DROP to your hands and knees, COVER your head and neck under a sturdy table, HOLD ON until shaking stops. Don't run outside.", "In bed: stay there, cover your head with a pillow. Driving: pull over away from bridges and overpasses.", "After: expect aftershocks. Check for injuries, gas smell (leave, don't use switches), and damage. Text, don't call.", "Near a coast or a large bay and the shaking was strong or long: go to high ground or inland right away (tsunami)."]],
+  ["☢ Radiation emergency", ["GET INSIDE the nearest sturdy building now — brick or concrete is best. Go to the basement or the middle of the building, away from windows and outer walls.", "If outside at the flash: lie face down, hands under your body, stay down until the blast wave and debris pass (can take a minute+).", "STAY INSIDE at least 24 hours unless officials say otherwise. Fallout is most dangerous in the first hours; it drops ~90% after 7 hours.", "If you were outside after the blast: remove outer clothing (removes up to 90% of contamination), bag it, shower or wipe skin, don't use conditioner.", "STAY TUNED: battery or hand-crank radio, phone alerts. Don't take potassium iodide unless health officials tell you to."]],
+  ["💥 Explosion", ["Get away from the area — upwind, crosswise, and behind solid buildings. Glass and debris travel far.", "If trapped: cover mouth with cloth, tap on pipes or walls so rescuers can find you, don't shout unless necessary (dust).", "Suspicious package: don't touch it, don't use radios or phones near it, move away and call 911.", "Expect a second device: don't crowd around the scene."]],
+  ["🏃 Active attacker", ["RUN if there's a safe way out. Leave belongings. Help others if you can.", "HIDE if you can't run: lock or barricade the door, silence your phone, turn off lights, stay out of sight.", "FIGHT only as a last resort when your life is in danger.", "When police arrive: hands empty and visible, follow commands."]],
+  ["🌊 Flood / tsunami", ["Turn around, don't drown: 6 inches of moving water can knock you down; 1 foot can float a car.", "Tsunami: if you feel a strong or long quake near the coast, or the sea suddenly drops, go to high ground or 1 mile inland immediately. Don't wait for an official warning.", "Stay away until officials say it's safe; there can be several waves over hours."]],
+  ["🔥 Wildfire smoke / fire", ["Check air quality; stay inside with windows closed; run an air purifier or a box fan with a MERV-13 filter taped to it.", "Use an N95 mask outdoors — cloth and surgical masks don't stop smoke.", "If told to evacuate: go immediately with your go-bag, pets, medicines; follow official routes."]],
+  ["❄ Winter storm / power outage", ["Never run a generator, grill or camp stove indoors or in a garage — carbon monoxide kills.", "Keep fridge and freezer closed (food stays cold ~4 h / ~48 h). Unplug electronics to avoid surges.", "Layer clothing, gather in one room, check on neighbours. Call the utility numbers above to report outages."]],
+  ["🩹 First aid basics", ["Severe bleeding: press hard on the wound with cloth and keep pressing; use a tourniquet above the wound on an arm or leg if pressure doesn't stop it.", "Not breathing: call 911, push hard and fast in the centre of the chest (100–120 per minute).", "Burns: cool with clean running water for 20 minutes; don't use ice or butter.", "Shock: lay the person down, keep them warm, raise legs if no injury there."]],
+  ["📻 Staying informed without internet", ["Wireless Emergency Alerts still reach phones even when data is down — keep alerts turned on.", "A weather/emergency radio (in the US: NOAA Weather Radio) and your local news radio station carry emergency broadcasts.", "Text messages often get through when calls don't. Set an out-of-state contact everyone checks in with."]]];
+$("guides").innerHTML = G.map(([t, l], i) => `<details${i === 0 ? "" : ""}><summary>${t}</summary><ol>${l.map(x => `<li>${esc(x)}</li>`).join("")}</ol></details>`).join("");
+const BAG = ["Water: 1 gallon per person per day (3 days)", "Food that needs no cooking (3 days) + can opener", "Flashlight + spare batteries", "Battery or hand-crank radio (NOAA)", "First aid kit + any prescription medicines (7 days)",
+  "Phone charger + power bank", "N95 masks", "Whistle", "Copies of IDs, insurance, contacts (in a zip bag)", "Cash in small bills", "Warm layers, rain gear, sturdy shoes", "Blanket / emergency space blanket",
+  "Pet food, leash, carrier", "Glasses / contacts", "Wrench to turn off gas, duct tape, plastic sheeting", "Sanitation: wipes, garbage bags"];
+const bag = load("wwBag") || {};
+$("bag").innerHTML = BAG.map((b, i) => `<label class="ck"><input type="checkbox" data-i="${i}"${bag[i] ? " checked" : ""}> ${esc(b)}</label>`).join("");
+$("bag").onchange = e => { bag[e.target.dataset.i] = e.target.checked; store("wwBag", bag); };
+
+function loadAll() { loadWx(); loadPlaces(); }
+renderList(); loadAll(); drawMap(); keepTiles();
+</script>
+</body></html>

@@ -1,0 +1,1 @@
+00:01.0 VGA compatible controller [0300]: Device [1234:1111] (rev 02)

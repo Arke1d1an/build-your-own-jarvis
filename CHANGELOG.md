@@ -1,5 +1,43 @@
 # Changelog
 
+## 3.0.0 - 2026-12-30
+
+**Install from a USB stick.** A bootable installer ISO (`iso/`), built from the official Ubuntu 26.04.1 Server image.
+- You pick the disk in Ubuntu's own installer; everything else is a short first-start wizard: the AI's name, its
+  voice, the trading room and its agents, World Watch's home town, and optional paid helpers.
+- **Two original voices**: Aoife (warm, gentle, British-Isles lilt) and Rowan (calm, low). Both are blends of Kokoro's
+  stock voices, not copies of any real person.
+- **Paid helpers next to the local AI**: Claude (your Pro/Max plan or an API key), Grok, Perplexity, OpenAI and
+  Gemini appear as extra models in the chat. Keys are typed once into a hidden box and stored root-only.
+- **Graphics cards**: NVIDIA (open driver + container toolkit), AMD (ROCm), Intel Arc (compute runtime), and mixed
+  boxes (AMD+NVIDIA, Arc+AMD, Arc+NVIDIA) through Vulkan, which runs every vendor's card together.
+  `jarvis-gpu mode cuda|rocm|vulkan|cpu` switches later. The RTX 20/30/40 tensor-rate unlock is switched
+  on automatically when such a card is found (hotter card; undo: `sudo jarvis-gpu-unlock remove`).
+- **World Watch**: the live globe (flights, ships, satellites, quakes, weather, news, antenna TV from an HDHomeRun)
+  and an emergency card with nearby shelters, hospitals and water.
+- **Trading room**: four agents on paper trading only (no real money, no exchange keys). Name them yourself, or give a
+  movie and get made-up names in its spirit.
+- **Download page** at `https://<address>/get/` with the desktop app for Windows, macOS (Apple and Intel) and Linux,
+  and the Android app.
+- **Windows path**: the stick's `windows` folder sets up WSL2 and runs the same installer there.
+- Every ISO build runs secret and personal-data scans and stops if anything is found.
+
+**Phone and desktop apps 3.0.0**
+- **Nearest help, even offline** (Android): the phone's own GPS and compass point you to the nearest shelter,
+  hospital, fire station or police station, with distance and an arrow. The list is saved on the phone while online
+  (from your assistant, or straight from OpenStreetMap) and keeps working with no internet or signal. Open it from the
+  "can't reach" screen or by long-pressing the app icon. Only a rounded (~10 km) position is ever sent, to your own
+  assistant first.
+- **Find on my network**: the Android and desktop apps can find a server with no screen. The server answers a local
+  broadcast (udp/47474, `stack/docker-compose.discovery.yml`, on by default on Linux; `DISCOVERY=0` turns it off)
+  with its name, address and certificate fingerprint. The apps still check the certificate before sending anything.
+- The Android app update installs over 2.0.0 (same signing key).
+
+**Also**
+- The installer loads `stack/docker-compose.local*.yml` add-ons last, so local changes survive updates.
+- SECURITY.md: a plain-words section on what the encryption protects, and a 5-minute checklist (full-disk encryption
+  with LUKS at the installer's disk step, certificate check, Tailscale, phone lock, updates).
+
 ## 2.0.0 - 2026-12-17
 
 The big one: your assistant now sees your whole network, guards it, and gets better on its own.

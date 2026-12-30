@@ -20,7 +20,7 @@ The API key never travels through a chat. It goes from the setup panel to your o
 Anthropic, and is stored encrypted. Chats are stored by Open WebUI in its own database (the `openwebui-data`
 volume), which is not encrypted by this project. Use disk encryption on the host if you need that.
 
-## About "military-grade"
+## How strong is the encryption?
 
 The algorithms above are the ones in the NSA's **CNSA suite** (AES-256, SHA-384, ECDSA/ECDH P-384), which is what
 US national security systems use. To be precise about what that does and does not mean:
@@ -32,6 +32,36 @@ US national security systems use. To be precise about what that does and does no
   strong. Go (Caddy) doesn't let a server force AES-256 in TLS 1.3.
 - WireGuard (Tailscale) uses ChaCha20-Poly1305 and Curve25519. They are modern and well-reviewed, but not CNSA.
 - Anything you send to Claude goes to Anthropic over HTTPS and is handled under Anthropic's terms.
+
+### In plain words
+
+The encryption here is the real thing, not a marketing label: the same open, publicly reviewed algorithms that banks,
+governments and secure messengers rely on. Nobody, including this project, has a back door or a master key. Nothing is
+"encrypted" with a home-made scheme. What protects your data in practice:
+
+- **On the network:** every page, the apps and the voice use HTTPS (TLS 1.3) with your assistant's own certificate.
+  The apps refuse any other certificate, so a fake server on your Wi-Fi cannot read anything. Away from home,
+  Tailscale (WireGuard) gives you an encrypted tunnel without opening your router.
+- **On the disk:** your memory journal and saved keys are encrypted with AES-256-GCM. Turn on full-disk encryption
+  too (below) and a stolen computer or drive shows nothing without your passphrase.
+- **Your keys stay yours:** you type them; nobody else ever sees them. Your Anthropic key and the Hands keys are stored
+  encrypted (AES-256-GCM); keys for other helpers (Grok, Perplexity...) sit in files only the administrator (root) can
+  read, which full-disk encryption also protects. Keys never go into a chat or a log, and are only sent to the service
+  they belong to.
+
+### Make it as strong as it can be (5 minutes)
+
+1. **Encrypt the whole disk.** On the USB installer, at the disk step, tick **"Encrypt the LVM group with LUKS"** and
+   choose a long passphrase (a sentence works well). You type it each time the computer starts. On Windows, turn on
+   BitLocker; on a Mac, FileVault.
+2. **Trust only your assistant's certificate:** install it from the Download page (`/get/`) on each device, and check
+   the fingerprint matches `jarvisctl ca` on the server.
+3. **Use Tailscale when away from home** instead of opening ports on your router.
+4. **Lock your phone** with a PIN or biometrics: the app keeps its saved shelter list and address on the phone.
+5. **Keep it updated** (`jarvisctl update`): security fixes arrive that way.
+
+"Find on my network" (the apps' search for your server) only shares the server's name, address and certificate
+fingerprint on your home network, never a key, and the app still checks the certificate before it sends anything.
 
 ## Keep it safe
 

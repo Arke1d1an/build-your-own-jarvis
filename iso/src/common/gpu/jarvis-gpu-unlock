@@ -1,0 +1,46 @@
+#!/bin/bash
+# On by default (3.0): full-rate FP16/BF16 tensor cores on GeForce RTX 20/30/40 with gpu-unlock (GPL-2.0, github.com/Zagitta/gpu-unlock).
+# The same unlock the owner's RTX 3060 uses. It makes the card run HOTTER: check cooling first (a 3060 reached 81-83 C).
+# First start runs it as `jarvis-gpu-unlock --yes` when a supported card is found.
+# Secure Boot: the module is signed with this machine's own MOK key. With --yes a random one-time code is made and shown
+# (also kept root-only in /etc/jarvis/mok-code.txt); type it on the blue MOK screen after the restart.
+# Undo: jarvis-gpu-unlock remove (then power the PC fully off).
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+. /etc/jarvis/gpu.env
+D=/opt/jarvis-installer; SRC=/var/lib/jarvis/gpu-unlock; PIN=7eb51bccae0a0b7e599e084d971170e9a1e82d0c
+case "${1:-install}" in
+  remove)
+    rm -f /etc/default/grub.d/99-gpu-unlock.cfg; apt-get remove -y gpu-unlock-dkms gpu-unlock-firmware || true; update-grub
+    echo "Removed. Power the computer fully off once (the card stays unlocked until it loses power)."; exit 0 ;;
+esac
+[ -n "$NV_UNLOCK_SLOTS" ] || { echo "No supported GeForce RTX 20/30/40 card found."; exit 1; }
+echo "Cards: $NV_UNLOCK_SLOTS"
+YES=0; [ "${1:-}" = --yes ] && YES=1
+if [ $YES = 0 ]; then read -r -p "This raises the card's heat and power use. Install the unlock? [y/N] " a; [[ $a =~ ^[Yy] ]] || exit 0; fi
+apt-get install -y dkms build-essential linux-headers-$(uname -r) mokutil python3 zstd xz-utils debhelper dh-dkms git
+DEBS=$(ls $D/payload/gpu-unlock/*.deb 2>/dev/null || true)
+if [ -z "$DEBS" ]; then
+  # public edition: build from the pinned upstream source; the firmware is extracted from NVIDIA's own driver download
+  rm -rf $SRC; git clone https://github.com/Zagitta/gpu-unlock $SRC/repo; git -C $SRC/repo checkout -q $PIN
+  mkdir -p $SRC/in; python3 $SRC/repo/firmware/fetch_artifacts.py $SRC/in
+  make -C $SRC/repo deb INPUTS=$SRC/in; DEBS=$(ls $SRC/repo/build/deb/*.deb)
+fi
+apt-get install -y --no-install-recommends $DEBS   # DKMS builds and signs the module (creates the MOK key if needed)
+if mokutil --sb-state 2>/dev/null | grep -q enabled && [ -f /var/lib/shim-signed/mok/MOK.der ] \
+   && ! mokutil --test-key /var/lib/shim-signed/mok/MOK.der 2>&1 | grep -q already; then
+  if [ $YES = 1 ]; then   # a random one-time code instead of asking (it only approves this one key, once)
+    code=$(tr -dc 0-9 < /dev/urandom | head -c 8)
+    printf '%s\n%s\n' "$code" "$code" | mokutil --import /var/lib/shim-signed/mok/MOK.der
+    umask 077; echo "$code" > /etc/jarvis/mok-code.txt
+    echo "Secure Boot: after the restart a blue screen appears. Choose Enroll MOK > Continue > Yes, type the code $code, then Reboot."
+  else
+    echo "Secure Boot is on: choose a one-time password now; type it again on the blue MOK screen after the restart."
+    mokutil --import /var/lib/shim-signed/mok/MOK.der
+  fi
+fi
+mkdir -p /etc/default/grub.d
+echo "GRUB_CMDLINE_LINUX_DEFAULT=\"\$GRUB_CMDLINE_LINUX_DEFAULT gpu_unlock.targets=${NV_UNLOCK_SLOTS// /,}\"" > /etc/default/grub.d/99-gpu-unlock.cfg
+update-grub; update-initramfs -u || true
+touch /etc/jarvis/reboot-needed
+echo "Installed. Restart to unlock. Check afterwards: journalctl -k -b | grep gpu_unlock"

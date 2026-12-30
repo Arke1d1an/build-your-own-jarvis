@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World Watch</title>
+<style>
+  :root { --cyan:#4fd8ff; --amber:#ffb347; --red:#ff4d5e; --green:#53f29a; --dim:#7f9bb0; --panel:rgba(6,16,26,.78); --line:rgba(79,216,255,.28); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#000; color:#d8ecf7; font:13px/1.4 ui-monospace,"Cascadia Mono",Consolas,monospace; overflow:hidden; }
+  #globe { position:fixed; inset:0; }
+  .fx { position:fixed; inset:0; pointer-events:none; z-index:2;
+        background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.65) 100%),
+                    repeating-linear-gradient(0deg, rgba(79,216,255,.035) 0 1px, transparent 1px 3px); }
+  .panel { position:fixed; z-index:5; background:var(--panel); border:1px solid var(--line); backdrop-filter:blur(6px); padding:12px 14px; }
+  .panel::before,.panel::after { content:""; position:absolute; width:12px; height:12px; border:2px solid var(--cyan); }
+  .panel::before { top:-2px; left:-2px; border-right:0; border-bottom:0; }
+  .panel::after { bottom:-2px; right:-2px; border-left:0; border-top:0; }
+  h1 { margin:0; font-size:15px; letter-spacing:.28em; color:var(--cyan); font-weight:700; }
+  .sub { color:var(--dim); font-size:11px; letter-spacing:.12em; margin-top:2px; }
+  #hud { top:14px; left:14px; width:290px; }
+  #clock { font-size:22px; color:#fff; margin:8px 0 10px; letter-spacing:.08em; }
+  .layer { display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer; user-select:none; }
+  .layer input { accent-color:var(--cyan); margin:0; }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; box-shadow:0 0 6px currentColor; }
+  .layer .n { margin-left:auto; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .layer.off { opacity:.45; cursor:default; }
+  #status { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; color:var(--dim); font-size:11px; }
+  #status div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ok { color:var(--green); } .warn { color:var(--amber); } .bad { color:var(--red); }
+  #side { top:14px; right:14px; width:340px; max-height:calc(100% - 110px); overflow-y:auto; overflow-x:hidden; display:none; }
+  #side h2 { margin:0 0 6px; font-size:14px; color:#fff; letter-spacing:.06em; }
+  #side .close { position:absolute; top:8px; right:10px; cursor:pointer; color:var(--dim); font-size:16px; }
+  .kv { display:grid; grid-template-columns:96px 1fr; gap:2px 8px; margin:6px 0; }
+  .kv b { color:var(--dim); font-weight:400; }
+  .sec { color:var(--cyan); letter-spacing:.2em; font-size:11px; margin:12px 0 4px; }
+  .st { padding:6px 8px; margin:2px -8px; cursor:pointer; border-left:2px solid transparent; }
+  .st:hover { background:rgba(83,242,154,.08); border-left-color:var(--green); }
+  .st.playing { border-left-color:var(--green); background:rgba(83,242,154,.14); }
+  .st small { display:block; color:var(--dim); }
+  a { color:var(--cyan); }
+  #player { bottom:14px; left:50%; transform:translateX(-50%); width:min(720px, calc(100% - 28px)); display:flex; align-items:center; gap:12px; }
+  #player img { width:34px; height:34px; object-fit:contain; background:#0b1a26; flex:none; }
+  #np { flex:1; min-width:0; }
+  #np .t { color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #np .s { color:var(--dim); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  button { font:inherit; color:var(--cyan); background:transparent; border:1px solid var(--line); padding:6px 10px; cursor:pointer; letter-spacing:.1em; }
+  button:hover { background:rgba(79,216,255,.12); }
+  input[type=range] { accent-color:var(--cyan); width:90px; }
+  .eq { display:inline-flex; gap:2px; height:14px; align-items:flex-end; margin-right:6px; vertical-align:-2px; }
+  .eq i { width:3px; background:var(--green); animation:eq 0.9s infinite ease-in-out; }
+  .eq i:nth-child(2){animation-delay:.2s} .eq i:nth-child(3){animation-delay:.4s}
+  @keyframes eq { 0%,100%{height:3px} 50%{height:14px} }
+  .paused .eq i { animation:none; height:3px; }
+  #tv video { width:100%; background:#000; border:1px solid var(--line); margin:6px 0 2px; aspect-ratio:16/9; display:block; }
+  #tvWrap { position:relative; }
+  #tvFull { width:100%; margin-bottom:4px; }
+  #tvWrap.full { position:fixed; inset:0; z-index:100; background:#000; display:flex; align-items:center; justify-content:center; }
+  #tvWrap.full video { width:100%; height:100%; margin:0; border:0; aspect-ratio:auto; object-fit:contain; }
+  #tvWrap.full #tvFull { position:absolute; top:calc(10px + env(safe-area-inset-top,0px)); right:10px; width:auto; z-index:2; background:rgba(0,0,0,.6); }
+  #hudBar { display:flex; align-items:center; gap:8px; cursor:move; touch-action:none; user-select:none; }
+  #hudBar h1 { flex:1; }
+  #hudBar .grip { color:var(--dim); letter-spacing:0; font-size:13px; }
+  #hudFold { padding:1px 8px; font-size:13px; }
+  #hud.fold { width:auto; }
+  #hud.fold > :not(#hudBar) { display:none !important; }
+  .st.na { opacity:.45; cursor:default; } .st.na:hover { background:none; border-left-color:transparent; }
+  #legend { display:grid; grid-template-columns:1fr 1fr; gap:1px 8px; margin:2px 0 6px 17px; font-size:10.5px; color:var(--dim); }
+  .legend2 { display:grid; grid-template-columns:1fr 1fr; gap:1px 8px; margin:2px 0 6px 17px; font-size:10.5px; color:var(--dim); }
+  .legend2 span::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:middle; background:var(--c); box-shadow:0 0 5px var(--c); }
+  #legend span::before { content:""; display:inline-block; width:12px; height:3px; margin-right:5px; vertical-align:middle; background:var(--c); box-shadow:0 0 5px var(--c); }
+  #toasts { position:fixed; left:14px; bottom:96px; z-index:7; display:flex; flex-direction:column-reverse; gap:8px; width:300px; pointer-events:none; }
+  .toast { pointer-events:auto; cursor:pointer; background:rgba(10,18,28,.92); border:1px solid var(--line); border-left:3px solid var(--c); padding:8px 10px;
+           animation:tin .35s ease-out, tout .6s ease-in 11.4s forwards; box-shadow:0 0 18px rgba(0,0,0,.6); }
+  .toast b { color:#fff; } .toast small { display:block; color:var(--dim); }
+  @keyframes tin { from { transform:translateX(-110%); opacity:0 } } @keyframes tout { to { transform:translateX(-110%); opacity:0 } }
+  .feed { padding:7px 8px; margin:2px -8px; border-left:3px solid var(--c, var(--line)); cursor:pointer; }
+  .feed:hover { background:rgba(79,216,255,.07); }
+  .feed small { display:block; color:var(--dim); }
+  .feed img { width:100%; max-height:120px; object-fit:cover; margin-top:4px; }
+  .alert { border:1px solid rgba(255,179,71,.5); background:rgba(255,179,71,.08); padding:7px 9px; margin:4px 0; }
+  .alert b { color:var(--amber); }
+  #tip { position:fixed; z-index:6; pointer-events:none; }
+  .scene-tooltip { font:12px ui-monospace,Consolas,monospace !important; background:rgba(6,16,26,.9); border:1px solid var(--line); padding:4px 7px; color:#e6f6ff; }
+  @media (max-width:760px) { #hud { width:230px; font-size:12px; } #side { top:auto; bottom:96px; left:14px; right:14px; width:auto; max-height:45%; } #clock { font-size:17px; } }
+</style>
+</head>
+<body>
+<div id="globe"></div>
+<div class="fx"></div>
+
+<div id="hud" class="panel">
+  <div id="hudBar" title="Drag to move · double-click to put back"><span class="grip">⠿</span><h1>WORLD WATCH</h1><button id="hudFold" title="Fold / unfold this panel">▾</button></div>
+  <div class="sub">LIVE GLOBAL PICTURE · DRAG ⠿ TO MOVE</div>
+  <div id="clock">--:--:-- UTC</div>
+  <label class="layer"><input type="checkbox" data-l="civ" checked><span class="dot" style="color:var(--amber);background:var(--amber)"></span>Flights (world)<span class="n" id="n-civ">…</span></label>
+  <label class="layer"><input type="checkbox" data-l="near" checked><span class="dot" style="color:#fff36b;background:#fff36b"></span>Flights (live, near view)<span class="n" id="n-near">zoom in</span></label>
+  <label class="layer"><input type="checkbox" data-l="trails" checked><span class="dot" style="color:#fff;background:linear-gradient(90deg,transparent,#3dffb0)"></span>Flight trails (live planes)<span class="n"></span></label>
+  <div id="legend"></div>
+  <label class="layer"><input type="checkbox" data-l="sat" checked><span class="dot" style="color:var(--cyan);background:var(--cyan)"></span>Satellites &amp; ISS<span class="n" id="n-sat">…</span></label>
+  <label class="layer"><input type="checkbox" data-l="radio" checked><span class="dot" style="color:var(--green);background:var(--green)"></span>Live radio<span class="n" id="n-radio">…</span></label>
+  <label class="layer"><input type="checkbox" data-l="tv" checked><span class="dot" style="color:#c77dff;background:#c77dff"></span>Local TV (HDHomeRun antenna)<span class="n" id="n-tv">…</span></label>
+  <label class="layer"><input type="checkbox" data-l="ships" checked><span class="dot" style="color:#3ad1c9;background:#3ad1c9"></span>Ships (live AIS · Baltic)<span class="n" id="n-ships">…</span></label>
+  <div id="shipLegend" class="legend2"></div>
+  <label class="layer"><input type="checkbox" data-l="quakes" checked><span class="dot" style="color:#ff8c3c;background:#ff8c3c"></span>Earthquakes (24 h)<span class="n" id="n-q">…</span></label>
+  <label class="layer"><input type="checkbox" data-l="conflicts" checked><span class="dot" style="color:#ff3b3b;background:#ff3b3b"></span>Conflicts &amp; unrest (4 h)<span class="n" id="n-cf">…</span></label>
+  <div id="cfLegend" class="legend2"></div>
+  <label class="layer"><input type="checkbox" data-l="me" checked><span class="dot" style="color:#4cc9f0;background:#4cc9f0"></span>Me · weather &amp; alerts here<span class="n" id="n-me">…</span></label>
+  <label class="layer"><input type="checkbox" data-l="places" checked><span class="dot" style="color:#3dff8a;background:#3dff8a"></span>Emergency: shelters, ER, fire<span class="n" id="n-places">…</span></label>
+  <button id="btnWx" style="width:100%;margin-top:8px">☁ MY WEATHER &amp; ALERTS <span id="wxBadge"></span></button>
+  <button id="btnSOS" style="width:100%;margin-top:6px;color:#ff6b6b;border-color:rgba(255,107,107,.5)">🆘 EMERGENCY CARD · WORKS OFFLINE</button>
+  <div id="status"></div>
+</div>
+
+<div id="side" class="panel"><span class="close" onclick="closeSide()">✕</span><div id="sideBody"></div></div>
+
+<div id="player" class="panel paused">
+  <img id="npLogo" alt="" onerror="this.style.visibility='hidden'" onload="this.style.visibility='visible'" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+  <div id="np"><div class="t"><span class="eq"><i></i><i></i><i></i></span><span id="npName">Click a green dot to tune in</span></div><div class="s" id="npSub">Live radio from around the world · Radio Browser</div></div>
+  <button id="btnRand" title="Random station (R)">RANDOM</button>
+  <button id="btnPlay" title="Play / stop (space)">PLAY</button>
+  <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8" title="Volume">
+</div>
+<audio id="audio" preload="none"></audio>
+<div id="toasts"></div>
+
+<script src="https://unpkg.com/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+<script src="https://unpkg.com/satellite.js@5.0.0/dist/satellite.min.js"></script>
+<script>
+"use strict";
+const API = "/hud/world";
+const IMG = "https://unpkg.com/three-globe@2.45.7/example/img/";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const on = {civ:true, near:true, trails:true, sat:true, radio:true, tv:true, quakes:true, ships:true, conflicts:true,
+            me:true, places:true};
+const X = { sets: [], paths: [], rings: [], label: {}, select: {} };   // plug-in points for the extra layers (bottom of the page)
+const rgba = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+const st = {};   // feed status lines
+function status(k, cls, text) { st[k] = `<div class="${cls}">● ${esc(k)}: ${esc(text)}</div>`; $("status").innerHTML = Object.values(st).join(""); }
+
+// ---------- globe
+const world = Globe({ animateIn: true })($("globe"))
+  .globeImageUrl(IMG + "earth-night.jpg")
+  .bumpImageUrl(IMG + "earth-topology.png")
+  .backgroundImageUrl(IMG + "night-sky.png")
+  .atmosphereColor("#3ac7ff").atmosphereAltitude(0.2)
+  .particlesList("pts").particlesColor("color").particlesSize("size").particlesSizeAttenuation(false)
+  .particleLat("lat").particleLng("lon").particleAltitude("a")
+  .particleLabel(() => "")
+  .labelsData([]).labelLat("lat").labelLng("lon").labelAltitude("a").labelText("name")
+  .labelSize(0.55).labelDotRadius(0.25).labelColor(() => "rgba(79,216,255,.95)").labelResolution(2)
+  .onLabelClick(s => select(s))
+  .pathsData([]).pathPoints("pts").pathPointLat(p => p[0]).pathPointLng(p => p[1]).pathPointAlt(p => p[2])
+  .pathColor(d => d.ahead ? ["rgba(255,255,255,.7)", "rgba(255,255,255,.05)"] : d.trail ? [rgba(d.color, 0), rgba(d.color, .95)] : ["rgba(79,216,255,.05)", "rgba(79,216,255,.8)"])
+  .pathStroke(d => d.trail ? 0.5 : d.ahead ? 0.4 : 1.2).pathTransitionDuration(0)
+  .pathDashLength(d => d.trail ? 0.08 : 0.02).pathDashGap(d => d.trail ? 0.006 : 0.004).pathDashAnimateTime(d => d.trail ? 2500 : d.ahead ? 6000 : 30000)
+  .ringsData([]).ringLat("lat").ringLng("lon").ringAltitude("a").ringColor(d => t => `rgba(${d.rc || "255,255,255"},${1 - t})`)
+  .ringMaxRadius(d => d.rr || 2.5).ringPropagationSpeed(3).ringRepeatPeriod(d => d.rc === "255,40,40" ? 500 : 1100);
+world.lineHoverPrecision(0.8).width(innerWidth).height(innerHeight);
+world.pointOfView({ lat: 25, lng: -40, altitude: 2.6 });
+const ctl = world.controls(); ctl.autoRotate = true; ctl.autoRotateSpeed = 0.25;
+let idleT; ctl.addEventListener("start", () => { ctl.autoRotate = false; clearTimeout(idleT); });
+ctl.addEventListener("end", () => { clearTimeout(idleT); idleT = setTimeout(() => ctl.autoRotate = true, 60000); });
+addEventListener("resize", () => world.width(innerWidth).height(innerHeight));
+
+// street level: swap the night-lights picture for OpenStreetMap tiles (light use, attribution shown)
+let tiled = false;
+const attrib = document.createElement("div");
+attrib.style.cssText = "position:fixed;right:8px;bottom:4px;z-index:6;font-size:10px;color:#7f9bb0;display:none";
+attrib.innerHTML = 'Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+document.body.appendChild(attrib);
+ctl.addEventListener("change", () => {
+  const alt = world.pointOfView().altitude;
+  if (!tiled && alt < 0.07) { tiled = true; world.globeTileEngineUrl((x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`); attrib.style.display = "block"; }
+  else if (tiled && alt > 0.1) { tiled = false; world.globeTileEngineUrl(null); attrib.style.display = "none"; }
+});
+
+// ---------- picking (own screen-space search: the library's particle hover gives no data object)
+let lastSets = [];
+function pick(x, y, maxPx = 9) {
+  const R = world.getGlobeRadius(), c = world.camera().position;
+  let best = null, bd = maxPx * maxPx;
+  const test = p => {
+    const v = world.getCoords(p.lat, p.lon, p.a);
+    if (v.x * c.x + v.y * c.y + v.z * c.z < R * R) return;  // behind the horizon (far side of the globe)
+    const s = world.getScreenCoords(p.lat, p.lon, p.a), d = (s.x - x) ** 2 + (s.y - y) ** 2;
+    if (d < bd) { bd = d; best = p; }
+  };
+  for (const set of lastSets) for (const p of set.pts) test(p);
+  if (on.sat) for (const s of sats) test(s);
+  return best;
+}
+const gEl = $("globe"), tip = document.createElement("div");
+tip.id = "tip"; tip.className = "scene-tooltip"; tip.style.display = "none"; document.body.appendChild(tip);
+let hoverT = 0, down = null;
+gEl.addEventListener("pointermove", e => {
+  if (e.buttons || Date.now() - hoverT < 80) return; hoverT = Date.now();
+  const p = pick(e.clientX, e.clientY);
+  gEl.style.cursor = p ? "pointer" : "";
+  if (!p) { tip.style.display = "none"; return; }
+  tip.innerHTML = labelFor(p); tip.style.display = "block";
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - 260) + "px"; tip.style.top = (e.clientY + 14) + "px";
+});
+gEl.addEventListener("pointerdown", e => down = [e.clientX, e.clientY]);
+gEl.addEventListener("pointerup", e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;  // that was a drag
+  const p = pick(e.clientX, e.clientY, 12);
+  if (p) return select(p);
+  const g = world.toGlobeCoords(e.clientX, e.clientY);
+  if (g) nearbyRadio(g.lat, g.lng);
+});
+
+// ---------- data
+let civ = [], civTime = 0, near = [], radio = [], sats = [];
+const ftA = ft => 0.004 + Math.min(Math.max(+ft || 0, 0), 45000) / 45000 * 0.03;   // exaggerated so planes float above the map
+
+// move a plane forward from its last report along its heading and climb rate (smooth motion between updates)
+function move(p, lat0, lon0, dt) {
+  dt = Math.min(Math.max(dt, 0), 1500);
+  const nm = (p.gs || 0) * dt / 3600, r = (p.trk || 0) * Math.PI / 180, lat = lat0 + nm * Math.cos(r) / 60;
+  return [lat, lon0 + nm * Math.sin(r) / (60 * Math.max(Math.cos(lat * Math.PI / 180), 0.05))];
+}
+function place(p, now) {
+  [p.lat, p.lon] = move(p, p.lat0, p.lon0, now - p.t0);
+  const alt = Math.max(0, (+p.alt0 || 0) + (p.vr || 0) * Math.min(now - p.t0, 300) / 60);
+  p.alt = alt; p.a = ftA(alt);
+}
+
+// what each plane is doing -> colour (legend in the panel)
+const PHASE = {
+  climb:  { c: "#3dffb0", label: "Climbing" },
+  desc:   { c: "#ff6ad5", label: "Descending" },
+  cruise: { c: "#ffb347", label: "Cruising (high, level)" },
+  low:    { c: "#fff36b", label: "Low & level / approach" },
+  emg:    { c: "#ff1f1f", label: "Emergency squawk" },
+};
+function phase(p) {
+  if (/^(7500|7600|7700)$/.test(p.sq || "") || (p.em && p.em !== "none")) return "emg";
+  const vr = +p.vr || 0;
+  if (vr > 400) return "climb";
+  if (vr < -400) return "desc";
+  return (+p.alt0 || 0) > 18000 ? "cruise" : "low";
+}
+
+// trails: recent track of live (near-view, emergency) planes, drawn as fading animated lines
+const hist = new Map();   // hex -> [[lat, lon, alt], ...]
+function remember(p) {
+  let h = hist.get(p.h);
+  if (!h) {   // brand new: start the trail 90 s back along its heading so it shows at once
+    h = []; const [la, lo] = move({ gs: p.gs, trk: ((p.trk || 0) + 180) % 360 }, p.lat0, p.lon0, 90);
+    h.push([la, lo, ftA((+p.alt0 || 0) - (p.vr || 0) * 1.5)]); hist.set(p.h, h);
+  }
+  const last = h[h.length - 1];
+  if (!last || Math.abs(last[0] - p.lat0) + Math.abs(last[1] - p.lon0) > 0.002) h.push([p.lat0, p.lon0, ftA(p.alt0)]);
+  if (h.length > 40) h.splice(0, h.length - 40);
+}
+let orbitPaths = [];
+function drawPaths() {
+  const trails = [];
+  if (on.trails) for (const p of (on.near ? near : [])) {
+    const h = hist.get(p.h); if (!h || !p.alt) continue;
+    trails.push({ pts: [...h, [p.lat, p.lon, p.a]], color: PHASE[p.ph].c, trail: 1 });
+  }
+  if (sel && sel.kind === "plane" && sel.alt) {   // where the selected plane is heading: next 10 minutes
+    const ahead = [];
+    for (let s = 0; s <= 600; s += 60) { const [la, lo] = move(sel, sel.lat, sel.lon, s); ahead.push([la, lo, sel.a]); }
+    trails.push({ pts: ahead, color: "#ffffff", ahead: 1 });
+  }
+  world.pathsData([...trails, ...wakes(), ...orbitPaths, ...X.paths.flatMap(f => f())]);
+}
+function drawRings() {
+  const now = Date.now() / 1000, r = [];
+  if (sel) r.push(Object.assign({ rc: "255,255,255", rr: 2.5 }, { lat: sel.lat, lon: sel.lon, a: sel.a }));
+  for (const p of near) if (p.ph === "emg") r.push({ lat: p.lat, lon: p.lon, a: p.a, rc: "255,40,40", rr: 4 });
+  if (on.conflicts) for (const e of conflicts) if ((e.cat === "Fighting" || e.cat === "Mass violence") && now - e.t < 3600) r.push({ lat: e.lat, lon: e.lon, a: 0.003, rc: "255,59,59", rr: 2.2 });
+  if (on.ships) for (const s of ships) if (s.ns === 14 || s.ns === 2 || s.ns === 6) r.push({ lat: s.lat, lon: s.lon, a: 0.002, rc: "255,40,40", rr: 1.5 });
+  if (on.quakes) for (const q of quakes) if (q.mag >= 4.5) r.push({ lat: q.lat, lon: q.lon, a: 0.001, rc: "255,140,60", rr: q.mag });
+  for (const f of X.rings) r.push(...f(now));
+  world.ringsData(r);
+}
+
+function render() {
+  const now = Date.now() / 1000, nearSet = new Set(near.map(a => a.h)), sets = [];
+  for (const p of near) place(p, now);
+  if (on.civ) {
+    const by = {};
+    for (const p of civ) {
+      if (p.gnd || nearSet.has(p.h)) continue;
+      place(p, now); (by[p.ph] = by[p.ph] || []).push(p);
+    }
+    for (const k in by) sets.push({ pts: by[k], color: PHASE[k].c, size: k === "emg" ? 5 : 1.7 });
+  }
+  if (on.near) {
+    const by = {};
+    for (const p of near) if (p.alt) (by[p.ph] = by[p.ph] || []).push(p);
+    for (const k in by) sets.push({ pts: by[k], color: PHASE[k].c, size: k === "emg" ? 6 : 3 });
+  }
+  if (on.radio) sets.push({ pts: radio, color: "#53f29a", size: 2.4 });
+  if (on.tv && tvLine.length) sets.push({ pts: [TV_SITE], color: "#c77dff", size: 9 });
+  if (on.quakes && quakes.length) sets.push({ pts: quakes, color: "#ff8c3c", size: 4 });
+  if (on.ships && ships.length) {
+    placeShips(now);
+    for (const k in SHIP) { const pts = ships.filter(s => s.sk === k); if (pts.length) sets.push({ pts, color: SHIP[k].c, size: k === "still" ? 1.8 : 3 }); }
+  }
+  if (on.conflicts) for (const k in CF) { const pts = conflicts.filter(e => e.cat === k); if (pts.length) sets.push({ pts, color: CF[k].c, size: k === "Mass violence" ? 7 : 4.5 }); }
+  for (const f of X.sets) sets.push(...f(now));
+  world.particlesData(sets); lastSets = sets;
+  if (sel && sel.kind === "plane") { if (sideKind === "plane") showPlane(sel, true); }
+  drawRings();
+  $("n-civ").textContent = civ.length ? civ.length.toLocaleString() : "…";
+  $("n-radio").textContent = radio.length ? radio.length.toLocaleString() : "…";
+}
+
+async function getJSON(path) {
+  const r = await fetch(API + path, { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return [await r.json(), +(r.headers.get("X-Cache-Age") || 0)];
+}
+
+function live(a) {   // a fresh adsb.lol report
+  const p = Object.assign(a, { kind: "plane", src: "adsb.lol", lat0: a.lat, lon0: a.lon, alt0: a.alt, t0: Date.now() / 1000 });
+  p.vr = +p.vr || 0; p.ph = phase(p); p.a = ftA(p.alt0); remember(p);
+  if (sel && sel.kind === "plane" && sel.h === p.h) sel = p;
+  return p;
+}
+async function loadGlobal() {
+  try {
+    const [d, age] = await getJSON("/global");
+    const c = d.cols, ix = k => c.indexOf(k);
+    civTime = d.time || Date.now() / 1000 - age;
+    civ = d.ac.map(r => { const p = { kind: "plane", src: "OpenSky", h: r[ix("h")], f: r[ix("f")], lat0: r[ix("lat")], lon0: r[ix("lon")],
+      alt0: r[ix("alt")], gs: r[ix("gs")], trk: r[ix("trk")], country: r[ix("country")], gnd: r[ix("gnd")],
+      vr: ix("vr") >= 0 ? r[ix("vr")] : 0, sq: ix("sq") >= 0 ? r[ix("sq")] : "", t0: civTime };
+      p.vr = 0;  // the world snapshot can be 15 min old: don't keep climbing/descending it, just colour by its last state
+      p.ph = phase(Object.assign({}, p, { vr: ix("vr") >= 0 ? r[ix("vr")] : 0 })); return p; });
+    status("world flights", "ok", `${civ.length.toLocaleString()} · OpenSky, ${Math.round((Date.now()/1000 - civTime)/60)} min old (moved by speed)`);
+  } catch (e) { status("world flights", "bad", "OpenSky unavailable (" + e.message + ")"); }
+  render();
+}
+let nearKey = "";
+async function loadNear() {
+  const pov = world.pointOfView();
+  if (!on.near || pov.altitude > 1.4) { near = []; $("n-near").textContent = "zoom in"; nearKey = ""; render(); return; }
+  try {
+    const [d] = await getJSON(`/near?lat=${pov.lat.toFixed(2)}&lon=${pov.lng.toFixed(2)}&r=250`);
+    near = d.ac.map(live);
+    $("n-near").textContent = near.length.toLocaleString();
+    status("live near view", "ok", `${near.length} within 250 nm of ${d.lat}, ${d.lon} · adsb.lol`);
+  } catch (e) { status("live near view", "bad", e.message); }
+  render();
+}
+async function loadRadio() {
+  try {
+    const [d] = await getJSON("/radio");
+    radio = d.stations.map(s => Object.assign(s, { kind: "radio", a: 0.002 }));
+    status("radio", "ok", `${radio.length.toLocaleString()} stations · Radio Browser`);
+  } catch (e) { status("radio", "bad", e.message); }
+  render();
+}
+
+// ---------- satellites (CelesTrak TLEs, cached 6 h in this browser as CelesTrak asks)
+let satRecs = [];
+async function loadSats() {
+  try {
+    let tle = null;
+    try { const c = JSON.parse(localStorage.getItem("ww-tle") || "null"); if (c && Date.now() - c.t < 6 * 3600e3) tle = c.d; } catch {}
+    if (!tle) {
+      const parts = await Promise.all(["stations", "visual"].map(g =>
+        fetch(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${g}&FORMAT=tle`).then(r => r.text())));
+      tle = parts.join("\n"); try { localStorage.setItem("ww-tle", JSON.stringify({ t: Date.now(), d: tle })); } catch {}
+    }
+    const L = tle.split(/\r?\n/).map(s => s.trimEnd()), seen = new Set();
+    for (let i = 0; i + 2 < L.length; i++) {
+      if (L[i + 1]?.startsWith("1 ") && L[i + 2]?.startsWith("2 ")) {
+        const id = L[i + 1].slice(2, 7);
+        if (!seen.has(id)) { seen.add(id); try { satRecs.push({ name: L[i].trim(), id, rec: satellite.twoline2satrec(L[i + 1], L[i + 2]) }); } catch {} }
+        i += 2;
+      }
+    }
+    status("satellites", "ok", `${satRecs.length} tracked · CelesTrak`);
+    tickSats();
+  } catch (e) { status("satellites", "bad", "CelesTrak unavailable (" + e.message + ")"); }
+}
+function satPos(rec, date) {
+  const pv = satellite.propagate(rec, date); if (!pv.position) return null;
+  const g = satellite.eciToGeodetic(pv.position, satellite.gstime(date));
+  return { lat: satellite.degreesLat(g.latitude), lon: satellite.degreesLong(g.longitude), km: g.height,
+           v: pv.velocity ? Math.hypot(pv.velocity.x, pv.velocity.y, pv.velocity.z) : 0 };
+}
+function tickSats() {
+  const d = new Date(); sats = [];
+  if (on.sat) for (const s of satRecs) { const p = satPos(s.rec, d); if (p && p.km > 100 && p.km < 3000) sats.push(Object.assign({ kind: "sat", name: s.name, id: s.id, a: p.km / 6371 }, p)); }
+  // only label the big ones so the globe stays readable; the rest are small dots
+  world.labelsData(sats).labelText(s => /^ISS \(ZARYA\)|^CSS \(TIANHE\)|^HST$/.test(s.name) ? s.name.replace(" (ZARYA)", "").replace("HST", "HUBBLE") : "").labelDotRadius(s => /ISS \(ZARYA\)|TIANHE/i.test(s.name) ? 0.55 : 0.22);
+  $("n-sat").textContent = sats.length || (on.sat ? "…" : "0");
+  if (sel && sel.kind === "sat") { const s = sats.find(x => x.id === sel.id); if (s) { Object.assign(sel, s); drawRings(); if (sideKind === "sat") showSat(sel); } }
+}
+function orbitPath(s) {
+  const r = satRecs.find(x => x.id === s.id); if (!r) return [];
+  const pts = [], t0 = Date.now();
+  for (let m = 0; m <= 95; m += 1) { const p = satPos(r.rec, new Date(t0 + m * 60e3)); if (p) pts.push([p.lat, p.lon, p.km / 6371]); }
+  return [{ pts }];
+}
+
+// ---------- selection panel
+let sel = null, sideKind = "";
+function labelFor(p) {
+  if (X.label[p.kind]) return X.label[p.kind](p);
+  if (p.kind === "ship") return `🚢 ${esc(p.n || p.id)}<br><span style="color:#7f9bb0">${SHIP[p.sk].label} · ${(+p.sog).toFixed(1)} kn${p.dest ? " → " + esc(p.dest) : ""}</span>`;
+  if (p.kind === "conflict") return `${CF[p.cat].icon} ${esc(p.cat)} · ${esc(p.place)}<br><span style="color:#7f9bb0">${ago(p.t)} · ${p.n} mention${p.n > 1 ? "s" : ""}</span>`;
+  if (p.kind === "quake") return `🌋 M${(+p.mag).toFixed(1)} · ${esc(p.place)}<br><span style="color:#7f9bb0">${ago(p.t / 1000)}</span>`;
+  if (p.kind === "tv") return `📺 Local TV from my antenna<br><span style="color:#7f9bb0">${tvLine.filter(c => c.ok).length} channels · click to watch</span>`;
+  if (p.kind === "radio") return `📻 ${esc(p.n)}<br><span style="color:#7f9bb0">${esc(p.st ? p.st + ", " : "")}${esc(p.c)}</span>`;
+  if (p.kind === "plane") return `✈ ${esc(p.f || p.r || p.h)}${p.t ? " · " + esc(p.t) : ""}<br><span style="color:#7f9bb0">${p.alt ? Math.round(p.alt).toLocaleString() + " ft" : "on ground"} · ${Math.round(p.gs || 0)} kt</span>`;
+  return esc(p.name || "");
+}
+function openSide(html, kind) { if (kind !== "tv") stopTV(); $("sideBody").innerHTML = html; $("side").style.display = "block"; sideKind = kind; }
+function closeSide() { stopTV(); $("side").style.display = "none"; sideKind = ""; sel = null; orbitPaths = []; drawRings(); drawPaths(); }
+function select(p) {
+  sel = p; orbitPaths = p.kind === "sat" ? orbitPath(p) : []; drawRings(); drawPaths();
+  if (p.kind === "radio") { nearbyRadio(p.lat, p.lon, p); play(p); }
+  else if (p.kind === "plane") showPlane(p);
+  else if (p.kind === "sat") showSat(p);
+  else if (p.kind === "tv") showTV();
+  else if (p.kind === "quake") showQuake(p);
+  else if (p.kind === "ship") showShip(p);
+  else if (p.kind === "conflict") showConflict(p);
+  else if (X.select[p.kind]) X.select[p.kind](p);
+}
+function showPlane(p) {
+  const hex = String(p.h || "").replace("~", "");
+  openSide(`<h2>✈ ${esc(p.f || p.r || hex.toUpperCase())}</h2>
+    <div class="kv"><b>Type</b><span>${esc(p.d || p.t || "—")}</span><b>Registration</b><span>${esc(p.r || "—")}</span>
+    <b>ICAO hex</b><span>${esc(hex.toUpperCase())}</span>${p.country ? `<b>Country</b><span>${esc(p.country)}</span>` : ""}
+    <b>Altitude</b><span>${p.alt ? Math.round(p.alt).toLocaleString() + " ft" : "on ground"}</span>
+    <b>Speed</b><span>${Math.round(p.gs || 0)} kt</span><b>Heading</b><span>${Math.round(p.trk || 0)}°</span>
+    <b>Doing</b><span style="color:${PHASE[p.ph || "low"].c}">${PHASE[p.ph || "low"].label}${p.vr ? ` (${p.vr > 0 ? "+" : ""}${Math.round(p.vr).toLocaleString()} ft/min)` : ""}</span>
+    ${p.sq ? `<b>Squawk</b><span class="${/7500|7600|7700/.test(p.sq) ? "bad" : ""}">${esc(p.sq)}</span>` : ""}
+    <b>Position</b><span>${(+p.lat).toFixed(3)}, ${(+p.lon).toFixed(3)}</span><b>Source</b><span>${esc(p.src)}${p.src === "OpenSky" ? " (estimated from last report)" : ""}</span></div>
+    <a href="https://globe.adsb.lol/?icao=${encodeURIComponent(hex)}" target="_blank" rel="noopener">Track on globe.adsb.lol ↗</a>`, "plane");
+}
+function showSat(s) {
+  openSide(`<h2>🛰 ${esc(s.name)}</h2><div class="kv"><b>Catalog no.</b><span>${esc(s.id)}</span>
+    <b>Altitude</b><span>${Math.round(s.km).toLocaleString()} km</span><b>Speed</b><span>${(s.v * 3600).toLocaleString(undefined, {maximumFractionDigits:0})} km/h</span>
+    <b>Over</b><span>${s.lat.toFixed(2)}, ${s.lon.toFixed(2)}</span></div><div class="sub">Dashed line: the next 95 minutes of its orbit.</div>`, "sat");
+}
+function dist(a1, o1, a2, o2) { const r = Math.PI / 180, x = Math.sin((a2 - a1) * r / 2) ** 2 + Math.cos(a1 * r) * Math.cos(a2 * r) * Math.sin((o2 - o1) * r / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); }
+function nearbyRadio(lat, lon, focus) {
+  if (!radio.length) return;
+  const list = radio.map(s => [dist(lat, lon, s.lat, s.lon), s]).sort((a, b) => a[0] - b[0]).slice(0, 25);
+  const head = focus || list[0][1];
+  openSide(`<h2>📻 ${esc(head.st ? head.st + ", " : "")}${esc(head.c)}</h2>
+    <div class="sub">Stations near ${lat.toFixed(1)}, ${lon.toFixed(1)} — click one to listen</div><div class="sec">NEARBY STATIONS</div>` +
+    list.map(([km, s]) => `<div class="st${cur && cur.id === s.id ? " playing" : ""}" data-id="${s.id}">${esc(s.n)}
+      <small>${esc(s.st ? s.st + ", " : "")}${esc(s.c)} · ${Math.round(km)} km${s.tags ? " · " + esc(s.tags.split(",").slice(0, 3).join(", ")) : ""}${s.br ? " · " + s.br + " kbps" : ""}</small></div>`).join(""), "radio");
+  $("sideBody").querySelectorAll(".st").forEach(el => el.onclick = () => { const s = radio.find(x => x.id === el.dataset.id); sel = s; drawRings(); play(s); });
+}
+
+// ---------- earthquakes (USGS)
+let quakes = [];
+const ago = t => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+async function loadQuakes() {
+  try { const [d] = await getJSON("/quakes"); quakes = d.quakes.map(q => Object.assign(q, { kind: "quake", a: 0.002 })); $("n-q").textContent = quakes.length; }
+  catch (e) { status("earthquakes", "bad", e.message); }
+  render();
+}
+function flyTo(p) { ctl.autoRotate = false; world.pointOfView({ lat: p.lat, lng: p.lon, altitude: 0.12 }, 2000); select(p); }
+function showQuake(q) {
+  openSide(`<h2>🌋 M${(+q.mag).toFixed(1)} earthquake</h2><div class="kv"><b>Where</b><span>${esc(q.place)}</span>
+    <b>When</b><span>${new Date(q.t).toLocaleString()} (${ago(q.t / 1000)})</span><b>Depth</b><span>${Math.round(q.depth)} km</span>
+    ${q.tsunami ? `<b>Tsunami</b><span class="bad">USGS tsunami flag</span>` : ""}</div><a href="${esc(q.url)}" target="_blank" rel="noopener">USGS details ↗</a>`, "quake");
+}
+// layers panel: drag it by its title bar, fold it to just the title; remembered on this device. Double-click puts it back.
+(() => {
+  const h = $("hud"), bar = $("hudBar"), fold = $("hudFold"), KEY = "wwPanel";
+  let p = {}; try { p = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+  if (p.fold === undefined && innerWidth < 760) p.fold = true;   // phones start folded so the globe shows
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {} };
+  const place = () => {
+    if (p.x == null) { h.style.left = h.style.top = ""; return; }
+    p.x = Math.max(0, Math.min(innerWidth - 80, p.x)); p.y = Math.max(0, Math.min(innerHeight - 36, p.y));
+    h.style.left = p.x + "px"; h.style.top = p.y + "px";
+  };
+  const setFold = f => { p.fold = f; h.classList.toggle("fold", f); fold.textContent = f ? "▸" : "▾"; };
+  setFold(!!p.fold); place();
+  fold.onclick = e => { e.stopPropagation(); setFold(!p.fold); save(); };
+  let d = null;
+  bar.addEventListener("pointerdown", e => {
+    if (e.target.closest("button")) return;
+    d = [e.clientX - h.offsetLeft, e.clientY - h.offsetTop, 0]; bar.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  bar.addEventListener("pointermove", e => { if (!d) return; d[2]++; p.x = e.clientX - d[0]; p.y = e.clientY - d[1]; place(); });
+  const end = () => { if (!d) return; if (d[2] < 3) setFold(!p.fold); d = null; save(); };   // a tap on the title folds/unfolds
+  bar.addEventListener("pointerup", end); bar.addEventListener("pointercancel", () => { d = null; save(); });
+  bar.addEventListener("dblclick", () => { delete p.x; delete p.y; place(); save(); });
+  addEventListener("resize", place);
+})();
+
+$("legend").innerHTML = Object.values(PHASE).map(p => `<span style="--c:${p.c}">${p.label}</span>`).join("");
+
+// ---------- ships (Digitraffic AIS, Baltic) — glide along course, coloured by type, dim when anchored/moored
+const SHIP = {
+  cargo:     { c: "#3ad1c9", label: "Cargo" },
+  tanker:    { c: "#ff9f43", label: "Tanker" },
+  passenger: { c: "#9fd8ff", label: "Passenger / ferry" },
+  fishing:   { c: "#7bed9f", label: "Fishing" },
+  service:   { c: "#d6a2ff", label: "Tug / service" },
+  other:     { c: "#c8d6e5", label: "Other / pleasure" },
+  still:     { c: "#4f6b80", label: "Anchored / moored / old" },
+};
+const NAV = { 0: "Under way (engine)", 1: "At anchor", 2: "Not under command", 3: "Restricted manoeuvrability", 4: "Constrained by draught",
+              5: "Moored", 6: "Aground", 7: "Fishing", 8: "Under way (sailing)", 14: "AIS-SART (emergency)" };
+function shipKind(s) {
+  if (s.ns === 1 || s.ns === 5 || (s.sog || 0) < 0.5) return "still";
+  const t = s.st || 0;
+  if (t >= 70 && t < 80) return "cargo"; if (t >= 80 && t < 90) return "tanker"; if (t >= 60 && t < 70) return "passenger";
+  if (t === 30 || s.ns === 7) return "fishing"; if (t === 31 || t === 32 || (t >= 50 && t < 60)) return "service";
+  return "other";
+}
+let ships = [];
+async function loadShips() {
+  try {
+    const [d] = await getJSON("/ships"), now = Date.now() / 1000;
+    ships = d.ships.filter(s => s.t && now - s.t < 6 * 3600).map(s => {   // drop reports older than 6 h
+      s.badSpeed = s.sog >= 40;              // AIS sometimes sends nonsense speeds
+      s.stale = now - s.t > 1800;            // >30 min old: show where it was, don't guess where it went
+      if (s.badSpeed) s.sog = 0;
+      return Object.assign(s, { kind: "ship", sk: s.stale || s.badSpeed ? "still" : shipKind(s), lat0: s.lat, lon0: s.lon, t0: Math.min(s.t, now), a: 0.0012 });
+    });
+    $("n-ships").textContent = ships.length;
+    status("ships", "ok", `${ships.length} · ${ships.filter(s => s.sk !== "still").length} moving · Digitraffic AIS (Baltic)`);
+    if (sel && sel.kind === "ship") { const s = ships.find(x => x.id === sel.id); if (s) sel = s; }
+  } catch (e) { status("ships", "bad", e.message); }
+}
+function placeShips(now) { for (const s of ships) if (s.sk !== "still") [s.lat, s.lon] = move({ gs: s.sog, trk: s.cog }, s.lat0, s.lon0, now - s.t0); }
+function wakes() {   // short wake behind each moving ship: last ~12 minutes of its course
+  if (!on.ships) return [];
+  return ships.filter(s => s.sk !== "still").map(s => {
+    const [la, lo] = move({ gs: s.sog, trk: (s.cog + 180) % 360 }, s.lat, s.lon, 720);
+    return { pts: [[la, lo, s.a], [s.lat, s.lon, s.a]], color: SHIP[s.sk].c, trail: 1 };
+  });
+}
+function showShip(s) {
+  const k = SHIP[s.sk];
+  openSide(`<h2>🚢 ${esc(s.n || "Unknown vessel")}</h2><div class="kv">
+    <b>Type</b><span style="color:${k.c}">${k.label}${s.st ? ` (AIS ${s.st})` : ""}</span><b>Status</b><span>${esc(NAV[s.ns] || "Unknown")}</span>
+    <b>Speed</b><span>${s.badSpeed ? "not reported correctly" : (+s.sog).toFixed(1) + " kn"}</span><b>Course</b><span>${Math.round(s.cog)}°</span>
+    ${s.dest ? `<b>Destination</b><span>${esc(s.dest)}</span>` : ""}${s.len ? `<b>Length</b><span>${s.len} m</span>` : ""}
+    <b>MMSI</b><span>${esc(s.id)}</span>${s.imo ? `<b>IMO</b><span>${esc(s.imo)}</span>` : ""}${s.cs ? `<b>Call sign</b><span>${esc(s.cs)}</span>` : ""}
+    <b>Last report</b><span class="${s.stale ? "warn" : ""}">${ago(s.t)}${s.stale ? " (shown where it last was)" : ""}</span></div>
+    <div class="sub">Live AIS from Finland's Digitraffic (Baltic Sea only, CC BY 4.0). Worldwide ships need your own AIS receiver + AISHub.</div>`, "ship");
+}
+
+// ---------- conflicts & unrest (GDELT, from news reports in the last 4 h; locations approximate)
+const CF = {
+  "Fighting":      { c: "#ff3b3b", icon: "⚔️" },
+  "Mass violence": { c: "#d10050", icon: "☠️" },
+  "Assault":       { c: "#ff7a45", icon: "💥" },
+  "Protest":       { c: "#ffd166", icon: "✊" },
+};
+let conflicts = [];
+async function loadConflicts() {
+  try {
+    const [d] = await getJSON("/conflicts");
+    conflicts = d.events.map(e => Object.assign(e, { kind: "conflict", a: 0.003 }));
+    $("n-cf").textContent = conflicts.length;
+    status("conflicts", "ok", `${conflicts.length} news-located events in 4 h · GDELT`);
+  } catch (e) { status("conflicts", "bad", e.message); }
+  render();
+}
+function showConflict(e) {
+  const k = CF[e.cat], host = e.url ? new URL(e.url).hostname.replace(/^www\./, "") : "";
+  openSide(`<h2>${k.icon} ${esc(e.cat)}</h2><div class="kv"><b>Where</b><span>${esc(e.place)}</span>
+    ${e.a1 || e.a2 ? `<b>Who</b><span>${esc([e.a1, e.a2].filter(Boolean).join(" → "))}</span>` : ""}
+    <b>Reported</b><span>${ago(e.t)} · ${e.n} mention${e.n > 1 ? "s" : ""}</span><b>Tone</b><span>${e.gs <= -8 ? "very serious" : e.gs <= -5 ? "serious" : "moderate"} (${e.gs})</span></div>
+    ${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">Read the source (${esc(host)}) ↗</a>` : ""}
+    <div class="sub" style="margin-top:8px">From GDELT, which reads world news automatically. The place is where the story says it happened (often a city or country centre), and some events are misread, so check the source.</div>`, "conflict");
+}
+$("shipLegend").innerHTML = Object.values(SHIP).map(s => `<span style="--c:${s.c}">${s.label}</span>`).join("");
+$("cfLegend").innerHTML = Object.entries(CF).map(([n, k]) => `<span style="--c:${k.c}">${n}</span>`).join("");
+
+// ---------- local TV (an HDHomeRun tuner on your antenna, converted live by the assistant)
+const TV_SITE = { kind: "tv", lat: HOME.lat + 0.02, lon: HOME.lon, a: 0.004 };   // drawn just north of home
+let tvLine = [], hls = null, tvCh = "";
+async function loadTV() {
+  try {
+    const [d] = await getJSON("/tv/lineup"); tvLine = d.channels;
+    $("n-tv").textContent = tvLine.filter(c => c.ok).length;
+    status("local tv", "ok", `${tvLine.filter(c => c.ok).length} channels · ${d.device}`);
+  } catch (e) { $("n-tv").textContent = "off"; status("local tv", "warn", "HDHomeRun not reachable"); }
+  render();
+}
+function showTV(playing) {
+  openSide(`<h2>📺 Local TV · antenna</h2><div class="sub">Live over-the-air channels from your HDHomeRun, converted by your assistant</div>
+    <div id="tv">${playing ? `<div id="tvWrap"><video id="tvVideo" controls autoplay playsinline></video><button id="tvFull" onclick="tvFullscreen()">⛶ FULL SCREEN</button></div><div id="tvMsg" class="sub">Tuning ${esc(playing)}…</div>` : ""}</div>
+    <div class="sec">CHANNELS</div>` + tvLine.map(c => `<div class="st${c.ok ? "" : " na"}${c.ch === tvCh ? " playing" : ""}" data-ch="${esc(c.ch)}" title="${esc(c.why)}">
+      <b>${esc(c.ch)}</b> ${esc(c.n)}${c.hd ? " · HD" : ""}${c.ok ? "" : `<small>${esc(c.why)}</small>`}</div>`).join(""), "tv");
+  $("sideBody").querySelectorAll(".st:not(.na)").forEach(el => el.onclick = () => watchTV(el.dataset.ch));
+}
+function loadHls() {
+  return window.Hls ? Promise.resolve() : new Promise((ok, no) => {
+    const s = document.createElement("script"); s.src = "https://unpkg.com/hls.js@1/dist/hls.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+}
+async function watchTV(ch) {
+  stopTV(); stop(); tvCh = ch; showTV(ch);
+  try {
+    const r = await fetch(`${API}/tv/watch/${ch}`, { cache: "no-store" }), d = await r.json();
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    if (tvCh !== ch) return;
+    const v = $("tvVideo"); if (!v) return;
+    try { await loadHls(); } catch {}
+    if (window.Hls && Hls.isSupported()) {   // hls.js first: Chrome's built-in HLS can't read these chunks
+      hls = new Hls({ liveSyncDurationCount: 3 }); hls.loadSource(d.url); hls.attachMedia(v);
+    } else v.src = d.url;                     // iPhone/Safari without MSE: native HLS
+    v.play().catch(() => {});
+    const c = tvLine.find(x => x.ch === ch);
+    $("tvMsg").textContent = `Live · ${ch} ${c ? c.n : ""} · about 6 s behind the air`;
+  } catch (e) { const m = $("tvMsg"); if (m) { m.textContent = "Can't play: " + e.message; m.className = "bad"; } }
+}
+// full screen TV: the video fills the whole page (works in the phone app too, where real browser full screen isn't
+// available); in a browser it also asks for true full screen. The desktop app hides its top bar while it's on.
+let tvHome = null;
+function tvFullscreen(force) {
+  const w = $("tvWrap"); if (!w) return;
+  const on = force !== undefined ? force : !w.classList.contains("full");
+  if (on === w.classList.contains("full")) return;
+  if (on) { tvHome = w.parentNode; document.body.appendChild(w); }
+  else if (tvHome && tvHome.isConnected) tvHome.insertBefore(w, tvHome.firstChild);
+  w.classList.toggle("full", on);
+  $("tvFull").textContent = on ? "✕ EXIT FULL SCREEN" : "⛶ FULL SCREEN";
+  try { parent !== window && parent.postMessage({ ww: "full", on }, location.origin); } catch {}
+  if (on) {
+    const el = document.documentElement;
+    if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().then(() => {
+      try { screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {}); } catch {}
+    }).catch(() => {});
+  } else if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+}
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) tvFullscreen(false); });
+addEventListener("keydown", e => { if (e.key === "Escape" && $("tvWrap") && $("tvWrap").classList.contains("full")) { tvFullscreen(false); e.stopImmediatePropagation(); } }, true);
+function stopTV() {
+  tvFullscreen(false);
+  const ow = document.body.querySelector(":scope > #tvWrap"); if (ow) ow.remove();
+  if (hls) { hls.destroy(); hls = null; }
+  const v = $("tvVideo"); if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
+  tvCh = "";
+}
+
+// ---------- radio player
+const audio = $("audio"); let cur = null;
+audio.volume = 0.8; $("vol").oninput = e => audio.volume = +e.target.value;
+function play(s) {
+  if (tvCh) { stopTV(); if (sideKind === "tv") closeSide(); }
+  cur = s; audio.src = s.u || `${API}/stream/${s.id}`;
+  $("npName").textContent = s.n; $("npSub").textContent = `Tuning… ${s.st ? s.st + ", " : ""}${s.c}`;
+  $("npLogo").src = s.fav && s.fav.startsWith("https://") ? s.fav : "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  audio.play().catch(e => fail(s, e));
+  document.querySelectorAll(".st").forEach(el => el.classList.toggle("playing", el.dataset.id === s.id));
+}
+function fail(s, e) { if (cur !== s) return; $("player").classList.add("paused"); $("npSub").textContent = `Can't play this station right now — try another (${e && e.message ? e.message : "stream error"})`; $("btnPlay").textContent = "PLAY"; }
+audio.onplaying = () => { $("player").classList.remove("paused"); $("btnPlay").textContent = "STOP"; if (cur) $("npSub").textContent = `Live · ${cur.st ? cur.st + ", " : ""}${cur.c}${cur.codec ? " · " + cur.codec : ""}${cur.br ? " " + cur.br + " kbps" : ""}`; };
+audio.onerror = () => fail(cur, null);
+audio.onpause = () => { $("player").classList.add("paused"); $("btnPlay").textContent = "PLAY"; };
+function stop() { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+function random() {
+  if (!radio.length) return; const s = radio[Math.floor(Math.random() * Math.min(radio.length, 4000))];
+  ctl.autoRotate = false; world.pointOfView({ lat: s.lat, lng: s.lon, altitude: 1.2 }, 2500); select(s);
+}
+$("btnPlay").onclick = () => { if (!audio.paused) stop(); else if (cur) play(cur); else random(); };
+$("btnRand").onclick = random;
+addEventListener("keydown", e => { if (e.target.tagName === "INPUT") return; if (e.key === "r" || e.key === "R") random(); if (e.key === " ") { e.preventDefault(); $("btnPlay").click(); } if (e.key === "Escape") closeSide(); });
+
+// ---------- layers + clock + timers
+document.querySelectorAll("[data-l]").forEach(cb => cb.onchange = () => { on[cb.dataset.l] = cb.checked; if (cb.dataset.l === "near") loadNear(); if (cb.dataset.l === "sat") tickSats(); render(); });
+setInterval(() => { const d = new Date(); $("clock").textContent = d.toISOString().slice(11, 19) + " UTC"; }, 1000);
+loadShips(); loadConflicts(); setInterval(loadShips, 30e3); setInterval(loadConflicts, 600e3);
+loadQuakes();
+setInterval(loadQuakes, 180e3);
+loadRadio(); loadTV(); loadGlobal(); loadSats(); loadNear();
+setInterval(loadGlobal, 5 * 60e3);   // server refreshes OpenSky every 15 min; this just picks it up
+setInterval(loadNear, 10e3);
+setInterval(render, 1e3);            // glide every plane along its heading / climb rate
+setInterval(drawPaths, 2e3);         // trails
+setInterval(() => { if (hist.size > 4000) hist.clear(); }, 600e3);
+setInterval(tickSats, 2e3);
+</script>
+<script>
+// ======================= extras: me + weather, emergency places =======================
+const HOME = /*HOME*/{ lat: 0, lon: 0, name: "home" }/*END*/;   // set in setup (World Watch home); used until the device shares its location
+const ME = { kind: "me", lat: HOME.lat, lon: HOME.lon, a: 0.002, fix: false, acc: 0 };
+const mins = t => { const m = Math.round((t - Date.now() / 1000) / 60); return m <= 0 ? "now" : m + " min"; };
+const km2 = (a, b) => dist(a.lat, a.lon, b.lat, b.lon);
+const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r),
+  x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return (Math.atan2(y, x) / r + 360) % 360; };
+const compass = d => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(d / 45) % 8];
+const far = km => km < 1 ? Math.round(km * 1000 * 3.281 / 10) * 10 + " ft" : (km * 0.6214).toFixed(1) + " mi";
+const dirLink = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=walking`;
+function saveLoc() { try { localStorage.setItem("wwMe", JSON.stringify({ lat: ME.lat, lon: ME.lon, fix: ME.fix, t: Date.now() })); } catch {} }
+try { const s = JSON.parse(localStorage.getItem("wwMe")); if (s && s.lat) Object.assign(ME, { lat: s.lat, lon: s.lon, fix: s.fix }); } catch {}
+
+// ---------- my location (phone GPS / browser location; falls back to the home set in setup)
+let meFirst = true;
+function locate() {
+  if (!navigator.geolocation) return status("location", "warn", "not available here · using " + HOME.name);
+  navigator.geolocation.watchPosition(p => {
+    const moved = !ME.fix || dist(ME.lat, ME.lon, p.coords.latitude, p.coords.longitude) > 0.3;
+    Object.assign(ME, { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, fix: true }); saveLoc();
+    status("location", "ok", `±${Math.round(p.coords.accuracy)} m`); $("n-me").textContent = "GPS";
+    if (moved) { loadWx(); loadPlaces(); }
+    if (meFirst) { meFirst = false; }
+  }, e => { status("location", "warn", (e.code === 1 ? "not allowed" : "unavailable") + " · using " + (ME.fix ? "last known" : HOME.name));
+    $("n-me").textContent = ME.fix ? "last" : HOME.name; }, { enableHighAccuracy: true, maximumAge: 60000, timeout: 20000 });
+}
+X.sets.push(() => on.me ? [{ pts: [ME], color: "#4cc9f0", size: 8 }] : []);
+X.rings.push(() => on.me ? [{ lat: ME.lat, lon: ME.lon, a: 0.002, rc: "76,201,240", rr: 1.2 }] : []);
+X.label.me = () => `📍 You${ME.fix ? "" : " (approximate)"}<br><span style="color:#7f9bb0">${wx && wx.now ? `${wx.now.tempF}°F · ${esc(wx.now.desc || "")}` : "weather loading"}</span>`;
+X.select.me = () => showWx();
+
+// ---------- weather & alerts where I am (NWS) + radar (RainViewer)
+let wx = null, wxSeen = new Set(JSON.parse(localStorage.getItem("wwWxSeen") || "[]"));
+const SEV = { Extreme: "#ff1f1f", Severe: "#ff5a36", Moderate: "#ffb347", Minor: "#ffe66d", Unknown: "#9fb3c8" };
+async function loadWx() {
+  try {
+    [wx] = await getJSON(`/weather?lat=${ME.lat.toFixed(2)}&lon=${ME.lon.toFixed(2)}`);
+    try { localStorage.setItem("wwWx", JSON.stringify({ t: Date.now(), d: wx })); } catch {}
+    const n = wx.alerts.length; $("wxBadge").textContent = n ? `⚠ ${n}` : (wx.now && wx.now.tempF != null ? `${wx.now.tempF}°F` : "");
+    $("wxBadge").style.color = n ? SEV[wx.alerts[0].severity] || "#ffb347" : "";
+    status("weather", n ? "warn" : "ok", `${wx.place} · ${wx.now ? wx.now.tempF + "°F " + (wx.now.desc || "") : ""}${n ? " · " + n + " alert(s)" : ""}`);
+    for (const a of wx.alerts) if (!wxSeen.has(a.id)) {   // new alert where I am: pop it up
+      wxSeen.add(a.id);
+      if (/Severe|Extreme/.test(a.severity) || /Warning/.test(a.event)) wxToast(a);
+    }
+    localStorage.setItem("wwWxSeen", JSON.stringify([...wxSeen].slice(-50)));
+    if (sideKind === "wx") showWx(true);
+  } catch (e) { status("weather", "bad", e.message); }
+}
+function wxToast(a) {
+  const el = document.createElement("div"); el.className = "toast"; el.style.setProperty("--c", SEV[a.severity] || "#ffb347");
+  el.innerHTML = `<b>⚠ ${esc(a.event)}</b><small>${esc(a.headline || "")}</small>`; el.onclick = () => { showWx(); el.remove(); };
+  $("toasts").appendChild(el); setTimeout(() => el.remove(), 12500);
+}
+const wxIcon = s => /thunder/i.test(s) ? "⛈" : /snow|flurr/i.test(s) ? "🌨" : /rain|shower|drizzle/i.test(s) ? "🌧" : /fog|haze|smoke/i.test(s) ? "🌫"
+  : /partly|mostly sunny|mostly clear/i.test(s) ? "⛅" : /cloud|overcast/i.test(s) ? "☁" : /sun|clear/i.test(s) ? "☀" : "🌡";
+function showWx(refresh) {
+  if (!wx) { loadWx().then(() => wx && showWx()); return; }
+  const sc = refresh ? $("side").scrollTop : 0, n = wx.now;
+  openSide(`<h2>☁ Weather · ${esc(wx.place || "here")}</h2><div class="sub">${ME.fix ? "Your location" : esc(HOME.name) + " (share your location for exact weather)"} · National Weather Service</div>
+    ${n ? `<div style="display:flex;align-items:center;gap:12px;margin:10px 0"><div style="font-size:38px">${wxIcon(n.desc || "")}</div>
+      <div><div style="font-size:30px;color:#fff">${n.tempF ?? "–"}°F</div><div>${esc(n.desc || "")}</div>
+      <small style="color:var(--dim)">wind ${n.windMph ?? "–"} mph · humidity ${n.hum ?? "–"}% · ${esc(n.station || "")}</small></div></div>` : ""}
+    ${wx.alerts.length ? `<div class="sec">ALERTS FOR WHERE YOU ARE</div>` + wx.alerts.map((a, i) => `<div class="alert" style="border-color:${SEV[a.severity] || "#ffb347"}" data-i="${i}">
+      <b style="color:${SEV[a.severity] || "#ffb347"}">⚠ ${esc(a.event)}</b> <small style="color:var(--dim)">${esc(a.severity)} · until ${a.ends || a.expires ? new Date(a.ends || a.expires).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "?"}</small>
+      <div style="margin-top:4px">${esc(a.headline || "")}</div><div class="more" style="display:none;white-space:pre-wrap;margin-top:6px;color:#cfe">${esc(a.description || "")}${a.instruction ? "\n\nWHAT TO DO:\n" + esc(a.instruction) : ""}</div>
+      <small style="color:var(--cyan)">tap for details</small></div>`).join("") : `<div class="sub" style="margin:8px 0;color:var(--green)">✓ No weather alerts for your location</div>`}
+    <div class="sec">RADAR · LAST 2 HOURS</div><canvas id="radar" width="384" height="384" style="width:100%;border:1px solid var(--line);background:#06101a"></canvas>
+    <small style="color:var(--dim)" id="radarT"></small> <small style="color:var(--dim)">· radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> · map © OpenStreetMap</small>
+    <div class="sec">NEXT 12 HOURS</div><div style="display:grid;grid-template-columns:repeat(6,1fr);gap:4px;text-align:center;font-size:11px">
+      ${wx.hourly.slice(0, 12).map(h => `<div style="background:rgba(79,216,255,.06);padding:4px 0"><div style="color:var(--dim)">${new Date(h.t).toLocaleTimeString([], { hour: "numeric" })}</div>
+      <div style="font-size:16px">${wxIcon(h.sf)}</div><div style="color:#fff">${h.temp}°</div><div style="color:#7cc8ff">${h.pop ? h.pop + "%" : ""}</div></div>`).join("")}</div>
+    <div class="sec">FORECAST</div>${wx.periods.map(p => `<div class="feed" style="--c:${p.isDaytime ? "#ffd166" : "#5c7cfa"}"><b>${esc(p.name)}</b> · ${p.temperature}°${esc(p.temperatureUnit)} ${wxIcon(p.shortForecast)}
+      <small>${esc(p.detailedForecast || p.shortForecast)}</small></div>`).join("")}`, "wx");
+  $("sideBody").querySelectorAll(".alert[data-i]").forEach(el => el.onclick = () => { const m = el.querySelector(".more"); m.style.display = m.style.display === "none" ? "block" : "none"; });
+  $("side").scrollTop = sc; drawRadar();
+}
+let radarAnim = 0;
+async function drawRadar() {
+  clearInterval(radarAnim);
+  const cv = $("radar"); if (!cv) return;
+  const ctx = cv.getContext("2d"), z = 7, n = 2 ** z;
+  const fx = (ME.lon + 180) / 360 * n, fy = (1 - Math.log(Math.tan(ME.lat * Math.PI / 180) + 1 / Math.cos(ME.lat * Math.PI / 180)) / Math.PI) / 2 * n;
+  const ox = fx * 256 - 192, oy = fy * 256 - 192;   // top-left of the canvas in world pixels, me in the middle
+  const img = src => new Promise(ok => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+  const tiles = []; for (let tx = Math.floor(ox / 256); tx <= Math.floor((ox + 384) / 256); tx++) for (let ty = Math.floor(oy / 256); ty <= Math.floor((oy + 384) / 256); ty++) tiles.push([tx, ty]);
+  const base = await Promise.all(tiles.map(([x, y]) => img(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`)));
+  let rd; try { [rd] = await getJSON("/radar"); } catch { rd = null; }
+  const frames = rd ? await Promise.all(rd.frames.map(f => Promise.all(tiles.map(([x, y]) => img(`${rd.host}${f}/256/${z}/${x}/${y}/2/1_1.png`))))) : [];
+  let k = 0;
+  const paint = () => {
+    if (!$("radar")) return clearInterval(radarAnim);
+    ctx.fillStyle = "#06101a"; ctx.fillRect(0, 0, 384, 384);
+    ctx.filter = "invert(1) hue-rotate(180deg) brightness(.75) contrast(1.1)";
+    tiles.forEach(([x, y], i) => base[i] && ctx.drawImage(base[i], x * 256 - ox, y * 256 - oy)); ctx.filter = "none";
+    if (frames.length) { tiles.forEach(([x, y], i) => frames[k][i] && ctx.drawImage(frames[k][i], x * 256 - ox, y * 256 - oy));
+      $("radarT").textContent = new Date(rd.times[k] * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); k = (k + 1) % frames.length; }
+    ctx.strokeStyle = "#4cc9f0"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(192, 192, 6, 0, 7); ctx.stroke();
+  };
+  paint(); radarAnim = setInterval(paint, 700);
+}
+$("btnWx").onclick = () => showWx();
+
+
+// ---------- emergency places: open shelters (FEMA/Red Cross), ER hospitals, fire, police, assembly points, community centres
+const PL = { open: { c: "#00ff66", i: "⛺", l: "OPEN emergency shelter (Red Cross/FEMA)" }, hospital: { c: "#ff4d6d", i: "🏥", l: "Hospital" },
+  clinic: { c: "#ff8fa3", i: "🩺", l: "Clinic (no ER)" }, fire: { c: "#ff7b00", i: "🚒", l: "Fire station" }, police: { c: "#4d8dff", i: "🚓", l: "Police" },
+  assembly: { c: "#3dff8a", i: "🟢", l: "Emergency assembly point" }, community: { c: "#a0c4ff", i: "🏛", l: "Community centre (often used as a shelter)" },
+  shelter: { c: "#c77dff", i: "🛏", l: "Homeless / social shelter" },
+  other: { c: "#9fb3c8", i: "•", l: "Other" } };
+let places = [];
+async function loadPlaces() {
+  try {
+    const [d] = await getJSON(`/emergency/places?lat=${ME.lat.toFixed(1)}&lon=${ME.lon.toFixed(1)}`);
+    places = d.filter(p => p.lat != null).map(p => Object.assign(p, { kind: "place", a: 0.001 }));
+    try { localStorage.setItem("wwPlaces", JSON.stringify({ t: Date.now(), d })); } catch {}
+    const open = places.filter(p => p.k === "open").length;
+    $("n-places").textContent = places.length; status("emergency", open ? "warn" : "ok", `${places.length} places${open ? " · " + open + " OPEN shelter(s)" : ""} · OSM + FEMA`);
+  } catch (e) { status("emergency", "bad", e.message); }
+}
+X.sets.push(() => on.places ? Object.keys(PL).map(k => ({ pts: places.filter(p => p.k === k), color: PL[k].c, size: k === "open" ? 7 : k === "hospital" ? 4.5 : 3 })).filter(s => s.pts.length) : []);
+X.rings.push(() => on.places ? places.filter(p => p.k === "open").map(p => ({ lat: p.lat, lon: p.lon, a: 0.001, rc: "0,255,102", rr: 2 })) : []);
+X.label.place = p => `${PL[p.k].i} ${esc(p.n)}<br><span style="color:#7f9bb0">${esc(PL[p.k].l)} · ${far(km2(ME, p))} ${compass(bearing(ME, p))}</span>`;
+X.select.place = p => {
+  const near = places.filter(q => q.k === p.k).map(q => [km2(ME, q), q]).sort((a, b) => a[0] - b[0]).slice(0, 8);
+  openSide(`<h2>${PL[p.k].i} ${esc(p.n)}</h2><div class="sub">${esc(PL[p.k].l)}</div>
+    <div class="kv"><b>Distance</b><span>${far(km2(ME, p))} ${compass(bearing(ME, p))} of ${ME.fix ? "you" : esc(HOME.name)}</span>${p.a ? `<b>Address</b><span>${esc(p.a)}</span>` : ""}
+    ${p.ph ? `<b>Phone</b><span><a href="tel:${esc(p.ph)}">${esc(p.ph)}</a></span>` : ""}${p.er ? `<b>ER</b><span style="color:var(--green)">Emergency room</span>` : ""}${p.info ? `<b>Status</b><span>${esc(p.info)}</span>` : ""}</div>
+    <a href="${dirLink(p)}" target="_blank" rel="noopener"><button style="width:100%">🧭 DIRECTIONS (walking)</button></a>
+    <div class="sec">NEAREST ${esc(PL[p.k].l.toUpperCase())}</div>${near.map(([d, q]) => `<div class="st" data-n="${esc(q.n)}">${esc(q.n)}<small>${far(d)} ${compass(bearing(ME, q))}${q.a ? " · " + esc(q.a) : ""}</small></div>`).join("")}
+    <div class="sub" style="margin-top:10px">For a nuclear or bomb threat, the US has no public list of fallout shelters. Best: the middle or basement of a big brick/concrete building. Open the 🆘 Emergency card for what to do.</div>`, "place");
+  $("sideBody").querySelectorAll(".st[data-n]").forEach(el => el.onclick = () => { const q = near.find(x => x[1].n === el.dataset.n); if (q) flyTo(q[1]); });
+};
+$("btnSOS").onclick = () => { location.href = "/hud/world/emergency"; };
+
+locate(); loadWx(); loadPlaces();
+setInterval(loadWx, 10 * 60e3);
+setInterval(loadPlaces, 6 * 3600e3);
+</script>
+<script src="/hud/world/sky.js"></script>
+</body>
+</html>

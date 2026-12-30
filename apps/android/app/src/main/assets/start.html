@@ -22,6 +22,9 @@
   <input id="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://jarvis.your-tailnet.ts.net">
   <div><button onclick="save()">CONNECT</button> <button id="retry" class="hide" onclick="AssistantApp.retry()">RETRY</button></div>
   <button id="ca" class="hide" onclick="AssistantApp.openCaHelp()">GET ITS CERTIFICATE</button>
+  <div><button id="find" onclick="findIt()">FIND ON MY NETWORK</button></div>
+  <div id="found"></div>
+  <button onclick="AssistantApp.guide()" style="border-color:rgba(255,100,100,.8);color:#ffb0b0">🆘 NEAREST HELP (WORKS OFFLINE)</button>
 </main><footer>Build Your Own Jarvis</footer>
 <script>
   const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
@@ -40,6 +43,13 @@
         : 'Settings > Security > Encryption & credentials > Install a certificate > CA certificate.');
     $('ca').classList.remove('hide');
   } else if (reason) $('why').textContent = 'Details: ' + reason;
+  function findIt() { $('find').textContent = 'SEARCHING…'; $('found').innerHTML = ''; AssistantApp.discover(); }
+  window.found = list => {
+    $('find').textContent = 'FIND ON MY NETWORK';
+    if (!list.length) { $('found').innerHTML = '<p class="why">None found. The phone must be on the same Wi-Fi as your assistant (version 3.0 or newer).</p>'; return; }
+    $('found').innerHTML = list.map((a, i) => `<button data-i="${i}">${a.name.replace(/[<>&"]/g, '')} · ${a.url.replace(/[<>&"]/g, '')}</button>`).join('<br>');
+    $('found').querySelectorAll('button').forEach(b => b.onclick = () => { $('url').value = list[+b.dataset.i].url; save(); });
+  };
   function save() { if (!AssistantApp.setUrl($('url').value)) $('why').textContent = 'That doesn\'t look like an https:// address.'; }
   $('url').addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
 </script>

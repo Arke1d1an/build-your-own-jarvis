@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon: "Nearest help" opens the offline shelter / hospital guide straight away. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="guide" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/guide_short" android:shortcutLongLabel="@string/guide_long">
+        <intent android:action="android.intent.action.VIEW" android:data="byoj://guide"
+            android:targetPackage="io.github.byoj.assistant" android:targetClass="io.github.byoj.assistant.MainActivity" />
+    </shortcut>
+</shortcuts>

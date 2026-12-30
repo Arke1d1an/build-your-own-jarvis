@@ -1,0 +1,22 @@
+[Unit]
+Description=Jarvis first-boot setup (wizard on the first screen)
+After=network-online.target systemd-user-sessions.service
+Wants=network-online.target
+Before=getty@tty1.service
+ConditionPathExists=!/var/lib/jarvis/firstboot.done
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/jarvis-installer/firstboot/firstboot.sh
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Environment=TERM=linux NEWT_COLORS=root=white,black
+RemainAfterExit=yes
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

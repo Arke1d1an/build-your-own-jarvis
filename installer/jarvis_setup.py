@@ -11,10 +11,10 @@ Command line, no questions:  python3 installer/jarvis_setup.py install --yes --n
 Other commands:  detect | scan | status | logs [service] | update | restart | stop | start | tailscale | url | ca |
                  login (sign in to your Claude plan) | backup [folder] | uninstall [--purge]
 """
-import argparse, base64, getpass, ipaddress, json, os, platform, re, secrets, shutil, socket, subprocess, sys, tarfile, time
+import argparse, base64, glob, getpass, ipaddress, json, os, platform, re, secrets, shutil, socket, subprocess, sys, tarfile, time
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "2.0.0"
+VERSION = "3.0.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STACK = os.path.join(ROOT, "stack")
 ENV = os.path.join(STACK, ".env")
@@ -253,6 +253,11 @@ def compose(*args, capture=False, check=True, timeout=None):
         files += ["-f", os.path.join(STACK, "docker-compose.gpu.yml")]
     if env.get("LANSCAN") == "1":
         files += ["-f", os.path.join(STACK, "docker-compose.lan.yml")]
+    if env.get("DISCOVERY") == "1":
+        files += ["-f", os.path.join(STACK, "docker-compose.discovery.yml")]
+    # local add-ons (for example the ISO's World Watch / trading room / GPU files), loaded last so they win
+    for extra in sorted(glob.glob(os.path.join(STACK, "docker-compose.local*.yml"))):
+        files += ["-f", extra]
     profiles = []
     for p in ("tailscale", "ollama", "ears"):
         if env.get("ENABLE_" + p.upper()) in ("1", "true"):
@@ -315,6 +320,8 @@ def install_here(o, hw):
         "ENABLE_EARS": "true" if o.get("ears") else "false", "EARS_DEVICE": "cuda" if gpu else "cpu",
         # the network helper needs the host's own network: Linux Docker Engine only (not Docker Desktop)
         "LANSCAN": "1" if hw["os"] == "Linux" and lan != "off" and not is_docker_desktop() else "0",
+        # the apps' "find on my network" (udp/47474): same host-network limit as the network helper
+        "DISCOVERY": env.get("DISCOVERY") or ("1" if hw["os"] == "Linux" and not is_docker_desktop() else "0"),
     })
     write_env(env)
     extra = os.path.join(STACK, "caddy-extra")

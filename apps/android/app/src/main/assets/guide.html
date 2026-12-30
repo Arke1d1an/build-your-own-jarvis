@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Nearest help</title>
+<style>
+  :root{--bg:#0b0f14;--fg:#dff7ff;--dim:#7fb3c6;--line:rgba(90,200,255,.28);--red:#ff6b6b;--amber:#ffc36b;--green:#5dffa0}
+  html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{max-width:560px;margin:0 auto;padding:14px 14px 40px}
+  header{display:flex;align-items:center;gap:10px}
+  header h1{font-size:18px;margin:0;flex:1;letter-spacing:1px}
+  .btn{background:transparent;color:var(--fg);border:1px solid rgba(90,200,255,.6);border-radius:10px;padding:9px 14px;font:inherit;font-size:13px;letter-spacing:1px}
+  .btn.red{border-color:rgba(255,100,100,.8);color:#ffb0b0}
+  .sub{font-size:12px;color:var(--dim)}
+  .warn{color:var(--amber)}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+  .chip{border:1px solid var(--line);border-radius:16px;padding:6px 12px;font-size:13px;color:var(--dim)}
+  .chip.on{border-color:#5ac8ff;color:var(--fg);background:rgba(90,200,255,.12)}
+  .big{border:1px solid var(--line);border-radius:14px;padding:16px;text-align:center;margin:8px 0 12px}
+  .arrow{width:150px;height:150px;margin:6px auto;transition:transform .25s linear}
+  .dist{font-size:30px;font-weight:700;letter-spacing:1px}
+  .name{font-size:17px;margin:4px 0}
+  .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+  ol{padding-left:22px;margin:6px 0} li{margin:7px 0}
+  li .k{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1px}
+  details{border-top:1px solid var(--line);padding:10px 0} summary{color:#9fe6ff}
+  details p{margin:6px 0;font-size:14px}
+</style></head>
+<body><main>
+<header><h1>🆘 NEAREST HELP</h1><button class="btn" id="back">← BACK</button></header>
+<div class="sub" id="gps">📍 Finding your position… (GPS works without internet)</div>
+<div class="sub" id="data"></div>
+<div class="chips" id="chips"></div>
+<div class="big" id="big"><div class="sub">Waiting for a position and a saved list…</div></div>
+<div class="row"><button class="btn" id="upd">UPDATE LIST NOW</button></div>
+<h3 style="font-size:14px;margin:18px 0 4px;color:#9fe6ff">Next closest</h3>
+<ol id="list"></ol>
+<p class="sub">Straight-line distance and direction. Hold the phone flat for the compass. The list is saved on this phone, so it keeps
+working with no internet or mobile signal. Places come from OpenStreetMap (and open Red Cross/FEMA shelters when there are any);
+check with local officials, who know which shelters are open.</p>
+<div id="advice"></div>
+</main>
+<script>
+"use strict";
+const A = window.NearestHelp;   // the app's native side (Guide.java): GPS, compass, saved list
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const R = Math.PI / 180;
+const dist = (a, b) => { const x = Math.sin((b.lat - a.lat) * R / 2) ** 2 + Math.cos(a.lat * R) * Math.cos(b.lat * R) * Math.sin((b.lon - a.lon) * R / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
+const brg = (a, b) => (Math.atan2(Math.sin((b.lon - a.lon) * R) * Math.cos(b.lat * R), Math.cos(a.lat * R) * Math.sin(b.lat * R) - Math.sin(a.lat * R) * Math.cos(b.lat * R) * Math.cos((b.lon - a.lon) * R)) / R + 360) % 360;
+const metric = !/^en-(US|LR|MM)/.test(navigator.language || "");
+const far = km => metric ? (km < 1 ? Math.round(km * 100) * 10 + " m" : km.toFixed(1) + " km")
+                         : (km < 0.5 ? Math.round(km * 328.1) * 10 + " ft" : (km * 0.6214).toFixed(1) + " mi");
+const cmp = d => ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(d / 45) % 8];
+const GROUPS = [
+  ["shelter", "🏠 Shelter", ["open", "shelter", "community", "assembly"]],
+  ["medical", "🏥 Hospital", ["hospital", "clinic"]],
+  ["fire", "🚒 Fire station", ["fire"]],
+  ["police", "🚓 Police", ["police"]],
+  ["all", "All", null]];
+const LABEL = { open: "OPEN SHELTER", shelter: "shelter", community: "community centre", assembly: "assembly point",
+                hospital: "hospital", clinic: "clinic", fire: "fire station", police: "police" };
+let me = null, heading = null, data = null, group = localStorage.getItem("guideGroup") || "shelter", busy = false;
+
+$("back").onclick = () => A && A.back();
+$("chips").innerHTML = GROUPS.map(([g, t]) => `<span class="chip" data-g="${g}">${t}</span>`).join("");
+$("chips").onclick = e => { const g = e.target.dataset && e.target.dataset.g; if (g) { group = g; localStorage.setItem("guideGroup", g); render(); } };
+
+function readData() { try { const s = A && A.places(); data = s ? JSON.parse(s) : null; } catch { data = null; } }
+function readPos() {
+  try { const s = A && A.location(); if (s) { const p = JSON.parse(s); if (p && p.lat != null) me = p; } } catch {}
+  try { const h = A && A.heading(); if (h !== "" && h != null && !isNaN(+h)) heading = +h; } catch {}
+}
+addEventListener("deviceorientationabsolute", e => { if (e.alpha != null) heading = 360 - e.alpha; });
+
+function items() {
+  if (!data || !data.items) return [];
+  const kinds = (GROUPS.find(g => g[0] === group) || GROUPS[0])[2];
+  return data.items.filter(p => p.lat != null && LABEL[p.k] && (!kinds || kinds.includes(p.k)))
+    .map(p => [me ? dist(me, p) : 0, p]).sort((a, b) => (b[1].k === "open") - (a[1].k === "open") || a[0] - b[0]);
+}
+function arrowSvg(rot) {
+  return `<svg class="arrow" viewBox="0 0 100 100" style="transform:rotate(${rot}deg)"><circle cx="50" cy="50" r="46" fill="none" stroke="rgba(90,200,255,.35)" stroke-width="2"/>
+    <path d="M50 8 L72 62 L50 52 L28 62 Z" fill="#5ac8ff"/><text x="50" y="92" text-anchor="middle" font-size="9" fill="#7fb3c6">${heading == null ? "N ↑" : ""}</text></svg>`;
+}
+function render() {
+  document.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c.dataset.g === group));
+  $("gps").innerHTML = me ? `📍 You: ${me.lat.toFixed(4)}, ${me.lon.toFixed(4)}${me.acc ? " (±" + Math.round(me.acc) + " m)" : ""}` +
+      (me.t && Date.now() - me.t > 120000 ? ` · <span class="warn">last fix ${Math.round((Date.now() - me.t) / 60000)} min ago</span>` : " · GPS works without internet")
+    : "📍 Finding your position… go near a window or outside if it takes long.";
+  if (!data) $("data").innerHTML = `<span class="warn">No saved list yet. Connect to the internet once (home Wi-Fi or mobile data) and tap Update list now.</span>`;
+  else {
+    const age = Math.round((Date.now() - data.t) / 86400000), away = me ? dist(me, data) : 0;
+    $("data").innerHTML = `Saved list: ${data.items.length} places within ~25 km of where it was made, ${age ? age + " day(s) old" : "from today"}` +
+      (away > 20 ? ` · <span class="warn">you are ${far(away)} from that area: update when you can</span>` : "");
+  }
+  const L = items();
+  if (!me || !L.length) {
+    $("big").innerHTML = `<div class="sub">${!me ? "Waiting for a position…" : "Nothing of this kind in the saved list. Try another button above."}</div>`;
+    $("list").innerHTML = ""; return;
+  }
+  const [d, p] = L[0], b = brg(me, p), rot = heading == null ? b : b - heading;
+  $("big").innerHTML = `<div class="sub">${esc(LABEL[p.k])}${p.er ? " · emergency room" : ""}</div>${arrowSvg(rot)}
+    <div class="dist">${far(d)} ${cmp(b)}</div><div class="name">${esc(p.n)}</div><div class="sub">${esc(p.a || "")}${p.info ? "<br>" + esc(p.info) : ""}</div>
+    <div class="row"><button class="btn" data-map="0">DIRECTIONS</button>${p.ph ? `<button class="btn red" data-call="${esc(p.ph)}">CALL</button>` : ""}</div>`;
+  $("list").innerHTML = L.slice(1, 12).map(([d2, q], i) => `<li><span class="k">${esc(LABEL[q.k])}</span><br><b>${esc(q.n)}</b> · ${far(d2)} ${cmp(brg(me, q))}
+    <button class="btn" style="padding:3px 9px;font-size:11px" data-map="${i + 1}">MAP</button></li>`).join("");
+  document.querySelectorAll("[data-map]").forEach(el => el.onclick = () => { const q = L[+el.dataset.map][1]; A && A.openMap(q.lat, q.lon, q.n); });
+  document.querySelectorAll("[data-call]").forEach(el => el.onclick = () => A && A.call(el.dataset.call));
+}
+$("upd").onclick = () => {
+  if (!me) { $("data").innerHTML = `<span class="warn">Need a position first.</span>`; return; }
+  if (busy) return; busy = true; $("upd").textContent = "UPDATING…"; A && A.refresh(me.lat, me.lon);
+};
+window.guideUpdated = (ok, msg) => {
+  busy = false; $("upd").textContent = "UPDATE LIST NOW"; readData(); render();
+  if (!ok) $("data").innerHTML += `<br><span class="warn">Could not update (${esc(msg || "no internet")}). The saved list still works.</span>`;
+};
+// ---- short, offline safety notes (summarised from Ready.gov / FEMA / Red Cross public guidance)
+const ADVICE = [
+  ["Earthquake", "Drop, cover and hold on until the shaking stops. Then leave damaged buildings; expect aftershocks. Near a coast after strong or long shaking: go to high ground right away."],
+  ["Fire or smoke", "Get out, stay low under smoke, close doors behind you. Wildfire: leave early when told; keep a mask (N95) for smoke."],
+  ["Flood", "Go to higher ground. Never walk or drive through moving water: 15 cm can knock you down, 30 cm can float a car."],
+  ["Severe storm or tornado", "Go to a basement or a small inside room on the lowest floor, away from windows. Cover your head."],
+  ["Power or phone network down", "Text instead of calling. Save battery (low-power mode, screen dim). Use a battery or crank radio for official news. Never run a generator indoors."],
+  ["Radiation or chemical release", "Get inside a sturdy building, close windows and vents, go to the middle or basement, and stay tuned to official instructions."],
+  ["Go-bag", "Water (4 L a person a day), food, medicines, phone charger and power bank, torch, radio, copies of ID, cash, warm clothes, first-aid kit."]];
+$("advice").innerHTML = ADVICE.map(([t, p]) => `<details><summary>${esc(t)}</summary><p>${esc(p)}</p></details>`).join("") +
+  `<p class="sub">In danger now: call your local emergency number (911 in the US and Canada, 112 in Europe, 999 in the UK).</p>`;
+
+readData(); readPos(); render();
+// every second: turn the arrow; rebuild the cards only when the position, list or filter really changed (so taps are not lost)
+let shown = "";
+setInterval(() => {
+  readPos();
+  const key = me ? [me.lat.toFixed(4), me.lon.toFixed(4), Math.round(me.acc || 0), Math.floor((Date.now() - (me.t || 0)) / 60000), group, data && data.t].join() : "";
+  if (key !== shown) { shown = key; render(); return; }
+  const L = items(), a = document.querySelector(".arrow");
+  if (a && me && L.length) a.style.transform = `rotate(${brg(me, L[0][1]) - (heading == null ? 0 : heading)}deg)`;
+}, 1000);
+if (A && A.wantLocation) A.wantLocation();
+// a fresh list when online and the saved one is old or far away
+setTimeout(() => { if (me && (!data || Date.now() - data.t > 86400000 || dist(me, data) > 10)) $("upd").onclick(); }, 4000);
+</script>
+</body></html>

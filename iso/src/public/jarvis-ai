@@ -1,0 +1,18 @@
+#!/bin/bash
+# jarvis-ai <command>: control the assistant installed from the Jarvis ISO.
+#   status | logs [service] | restart | update | url | gpu [status|mode <cuda|rocm|vulkan|cpu|auto>] | keys | login
+set -uo pipefail
+A=/opt/jarvis-ai
+case "${1:-status}" in
+  url)   cat /etc/jarvis/url.txt ;;
+  gpu)   shift; exec jarvis-gpu "${@:-status}" ;;
+  keys)  # add or change paid-helper keys (Grok, Perplexity, OpenAI, Gemini, Anthropic), then restart
+         [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+         . /opt/jarvis-installer/lib.sh; unset ANTHROPIC_KEY XAI_KEY PPLX_KEY OPENAI_KEY GEMINI_KEY
+         [ -f $ETC/providers.env ] && . $ETC/providers.env
+         for k in ANTHROPIC_KEY XAI_KEY PPLX_KEY OPENAI_KEY GEMINI_KEY; do
+           v=$(whiptail --passwordbox "$k (empty = keep / none)" 10 70 3>&1 1>&2 2>&3) || continue; [ -n "$v" ] && printf -v "$k" '%s' "$v"; done
+         umask 077; { for k in ANTHROPIC_KEY XAI_KEY PPLX_KEY OPENAI_KEY GEMINI_KEY; do [ -n "${!k:-}" ] && printf '%s=%s\n' "$k" "${!k}"; done; true; } > $ETC/providers.env
+         bash $D/edition/install.sh --providers-only ;;
+  *)     cd $A && exec ./jarvisctl "$@" ;;
+esac

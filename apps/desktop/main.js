@@ -8,6 +8,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
+const dgram = require('dgram');
 
 app.setPath('userData', path.join(app.getPath('appData'), 'byoj-desktop'));
 
@@ -73,13 +74,40 @@ async function trustAssistant() {
       message: `Trust this certificate for ${host()}?`,
       detail: `${c.subject.split('\n').join(', ')}\n\nSHA-256 fingerprint:\n${c.fingerprint256}\n\n` +
               'On the computer running your assistant, run "jarvisctl ca" and check the fingerprint is the same. ' +
-              'If it is not, click Cancel: something else is answering at that address.',
+              'If it is not, click Cancel: something else is answering at that address.' +
+              (settings.expectCa ? (settings.expectCa === c.fingerprint256 ? '\n\n(It matches the fingerprint your assistant announced on the network.)'
+                                                                          : '\n\nWARNING: it does NOT match the fingerprint announced on the network.') : ''),
     });
     if (r.response !== 0) return;
     fs.mkdirSync(rootsDir(), { recursive: true });
     fs.writeFileSync(path.join(rootsDir(), `assistant-${c.fingerprint256.replace(/:/g, '').slice(0, 16)}.crt`), pem);
     loadRoots(); win.loadURL(settings.url);
   } catch (e) { dialog.showErrorBox('Could not get the certificate', String(e.message || e)); }
+}
+
+// ---------- find assistants on this network (3.0) ----------
+// UDP broadcast "BYOJ-DISCOVER 1" to port 47474; assistants answer with name, https address and their certificate
+// authority's fingerprint. Only a hint: the app still requires a certificate it trusts.
+function discover() {
+  return new Promise((resolve) => {
+    const found = new Map(), s = dgram.createSocket('udp4'), ask = Buffer.from('BYOJ-DISCOVER 1');
+    const targets = ['255.255.255.255'];
+    for (const list of Object.values(require('os').networkInterfaces())) for (const i of list || []) {
+      if (i.family !== 'IPv4' || i.internal || !i.netmask) continue;
+      const a = i.address.split('.').map(Number), m = i.netmask.split('.').map(Number);
+      targets.push(a.map((x, k) => (x & m[k]) | (~m[k] & 255)).join('.'));
+    }
+    s.on('message', (msg) => {
+      try { const o = JSON.parse(msg.toString()); if (o.byoj === 1 && /^https:\/\//.test(o.url)) found.set(o.url, { name: String(o.name || 'Assistant').slice(0, 40), url: o.url, ca: o.ca || '' }); } catch {}
+    });
+    s.on('error', () => {});
+    s.bind(() => {
+      s.setBroadcast(true);
+      const send = () => targets.forEach((t) => s.send(ask, 47474, t, () => {}));
+      send(); setTimeout(send, 700); setTimeout(send, 1400);
+      setTimeout(() => { try { s.close(); } catch {} resolve([...found.values()]); }, 2500);
+    });
+  });
 }
 
 // ---------- window ----------
@@ -137,6 +165,10 @@ function createWindow() {
       if (u.hostname === 'retry' && settings.url) win.loadURL(settings.url);
       if (u.hostname === 'set' && !setUrl(u.searchParams.get('url'))) showStart('bad-url');
       if (u.hostname === 'trust') trustAssistant();
+      if (u.hostname === 'discover') discover().then((list) => {
+        win.loadFile(path.join(__dirname, 'start.html'), { query: { reason: 'found', url: settings.url, found: JSON.stringify(list) } });
+      });
+      if (u.hostname === 'pick') { settings.expectCa = u.searchParams.get('ca') || ''; if (!setUrl(u.searchParams.get('url'))) showStart('bad-url'); }
       return;
     }
     if (!isAssistant(url) && !url.startsWith('file:')) { e.preventDefault(); openOutside(url); }
